@@ -1,0 +1,163 @@
+@echo off
+REM ===========================================================================
+REM SITEBAHI - build the Android release.
+REM
+REM Produces, in build\android\:
+REM
+REM   SITEBAHI-<ver>-arm64.apk      <- give this to almost everyone (2019+ phones)
+REM   SITEBAHI-<ver>-armeabi.apk    <- older 32-bit phones
+REM   SITEBAHI-<ver>-x64.apk        <- emulators and a few tablets
+REM   SITEBAHI-<ver>-universal.apk  <- works everywhere, ~2x the size
+REM
+REM SITEBAHI is sideloaded, not on the Play Store, so the per-ABI APKs are what
+REM people actually install. An .aab is built too, only because it is the format
+REM a store would want later; it cannot be installed directly.
+REM
+REM Signing: put your key in android\key.properties (scripts\make_android_key.bat
+REM does it for you). Without it the build still runs but is signed with the DEBUG
+REM key - fine for testing your own phone, NOT fine to hand out, because the next
+REM release will refuse to install over it.
+REM ===========================================================================
+
+setlocal enabledelayedexpansion
+cd /d "%~dp0.."
+
+echo.
+echo  ============================================
+echo   SITEBAHI  -  Android release build
+echo  ============================================
+echo.
+
+where flutter >nul 2>nul
+if errorlevel 1 (
+    echo  [X] flutter was not found on your PATH.
+    echo      Install it from https://docs.flutter.dev/get-started/install/windows
+    goto :fail
+)
+
+REM ---- Android toolchain -----------------------------------------------------
+REM Ask flutter rather than guessing at ANDROID_HOME. The SDK is often installed
+REM on a different drive and registered with `flutter config --android-sdk`, in
+REM which case no environment variable is set and everything still works.
+echo  [1/6] Checking the Android toolchain...
+set "DOC=%TEMP%\sitebahi_doctor_android.txt"
+call flutter doctor >"%DOC%" 2>nul
+
+findstr /C:"Unable to locate Android SDK" "%DOC%" >nul
+if not errorlevel 1 (
+    echo.
+    echo  [X] No Android SDK found.
+    echo.
+    echo      Install Android Studio and open it once - the setup wizard
+    echo      downloads the SDK for you:
+    echo        https://developer.android.com/studio
+    echo.
+    echo      Short of space on C:? Point the wizard at another drive, e.g.
+    echo      D:\Android\Sdk, then tell Flutter where it went:
+    echo        flutter config --android-sdk D:\Android\Sdk
+    echo.
+    echo      Finally accept the licences:
+    echo        flutter doctor --android-licenses
+    goto :fail
+)
+
+findstr /C:"Android license status unknown" "%DOC%" >nul
+if not errorlevel 1 (
+    echo.
+    echo  [X] The Android SDK licences have not been accepted yet.
+    echo.
+    echo      Run this once and answer y to each prompt:
+    echo        flutter doctor --android-licenses
+    goto :fail
+)
+
+findstr /C:"Android toolchain" "%DOC%" | findstr /C:"[X]" >nul
+if not errorlevel 1 (
+    echo.
+    echo  [X] The Android toolchain is incomplete. flutter doctor says:
+    echo.
+    findstr /C:"Android" "%DOC%"
+    echo.
+    echo      Run `flutter doctor -v` for the full detail.
+    goto :fail
+)
+echo        toolchain OK.
+
+REM ---- Warn once, loudly, about the signing key -----------------------------
+if not exist "android\key.properties" (
+    echo.
+    echo  ------------------------------------------------------------------
+    echo   NOTE: android\key.properties is missing, so this build will be
+    echo   signed with the DEBUG key.
+    echo.
+    echo   That is fine for testing on your own phone. It is NOT fine to
+    echo   distribute: your next release would be signed differently and
+    echo   Android would refuse to install it as an update.
+    echo.
+    echo   Fix it in one step:  scripts\make_android_key.bat
+    echo  ------------------------------------------------------------------
+    echo.
+)
+
+echo  [2/6] Fetching packages...
+call flutter pub get || goto :fail
+
+echo  [3/6] Analysing...
+call flutter analyze || goto :fail
+
+echo  [4/6] Running tests...
+call flutter test || goto :fail
+
+echo  [5/6] Building per-ABI APKs ^(this takes a few minutes^)...
+call flutter build apk --release --split-per-abi || goto :fail
+echo        Building the universal APK...
+call flutter build apk --release || goto :fail
+echo        Building the app bundle...
+call flutter build appbundle --release || goto :fail
+
+REM ---- Collect the artefacts under one obvious name ------------------------
+echo  [6/6] Collecting artefacts...
+
+REM Read the version out of pubspec.yaml so the filenames match the release.
+set "VER=1.0.0"
+for /f "tokens=2 delims=: " %%v in ('findstr /b /c:"version:" pubspec.yaml') do (
+    for /f "tokens=1 delims=+" %%w in ("%%v") do set "VER=%%w"
+)
+
+set "OUT=build\android"
+if not exist "%OUT%" mkdir "%OUT%"
+set "APKS=build\app\outputs\flutter-apk"
+
+if exist "%APKS%\app-arm64-v8a-release.apk"   copy /y "%APKS%\app-arm64-v8a-release.apk"   "%OUT%\SITEBAHI-%VER%-arm64.apk" >nul
+if exist "%APKS%\app-armeabi-v7a-release.apk" copy /y "%APKS%\app-armeabi-v7a-release.apk" "%OUT%\SITEBAHI-%VER%-armeabi.apk" >nul
+if exist "%APKS%\app-x86_64-release.apk"      copy /y "%APKS%\app-x86_64-release.apk"      "%OUT%\SITEBAHI-%VER%-x64.apk" >nul
+if exist "%APKS%\app-release.apk"             copy /y "%APKS%\app-release.apk"             "%OUT%\SITEBAHI-%VER%-universal.apk" >nul
+if exist "build\app\outputs\bundle\release\app-release.aab" copy /y "build\app\outputs\bundle\release\app-release.aab" "%OUT%\SITEBAHI-%VER%.aab" >nul
+
+echo.
+echo  ============================================
+echo   Done.
+echo  ============================================
+echo   %CD%\%OUT%
+echo.
+dir /b "%OUT%"
+echo.
+echo   To install on a connected phone:
+echo     flutter install --release
+echo   Or copy SITEBAHI-%VER%-arm64.apk to the phone and open it
+echo   ^(the phone will ask permission to install from this source^).
+echo.
+goto :done
+
+:fail
+echo.
+echo  Build stopped. Nothing was shipped.
+echo.
+endlocal
+pause
+exit /b 1
+
+:done
+endlocal
+pause
+exit /b 0

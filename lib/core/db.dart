@@ -1,0 +1,703 @@
+/// SITEBAHI local database — SQLite on every platform.
+///
+/// Android / iOS  -> sqflite
+/// Windows / macOS / Linux -> sqflite_common_ffi (sqlite3 bundled by
+/// sqlite3_flutter_libs)
+///
+/// Conventions
+///  * every id is a TEXT uuid-v4-ish string (see [newId])
+///  * every money column is named `*_paise` and is an INTEGER
+///  * every timestamp is epoch millis INTEGER
+///  * soft delete via `deleted_at` (null = live) so sync can replay deletes
+///  * every mutation also writes an `outbox` row (sync-ready, no server yet)
+library;
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+// The plugin-backed factory (Android / iOS) and the FFI factory (desktop) are
+// both global getters called `databaseFactory`, so the mobile one is prefixed:
+// resolving it by accident on desktop would open the wrong engine.
+import 'package:sqflite/sqflite.dart' as mobile;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+const kDbName = 'sitebahi.db';
+const kDbVersion = 1;
+
+final _rand = Random.secure();
+
+/// RFC-4122 v4 without pulling in a dependency.
+String newId() {
+  final b = List<int>.generate(16, (_) => _rand.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  String h(int i) => b[i].toRadixString(16).padLeft(2, '0');
+  final s = StringBuffer();
+  for (var i = 0; i < 16; i++) {
+    if (i == 4 || i == 6 || i == 8 || i == 10) s.write('-');
+    s.write(h(i));
+  }
+  return s.toString();
+}
+
+int nowMs() => DateTime.now().millisecondsSinceEpoch;
+
+class AppDb {
+  AppDb._();
+  static final AppDb instance = AppDb._();
+
+  Database? _db;
+  Database get db {
+    final d = _db;
+    if (d == null) throw StateError('AppDb.open() was not awaited');
+    return d;
+  }
+
+  bool get isOpen => _db != null;
+
+  Future<Database> open({String? overridePath}) async {
+    if (_db != null) return _db!;
+    late final DatabaseFactory factory;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      sqfliteFfiInit();
+      factory = databaseFactoryFfi;
+    } else {
+      factory = mobile.databaseFactory;
+    }
+
+    final path = overridePath ?? p.join((await _dataDir()).path, kDbName);
+    _db = await factory.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: kDbVersion,
+        onConfigure: (d) async => d.execute('PRAGMA foreign_keys = ON'),
+        onCreate: (d, v) async => _migrate(d, 0, v),
+        onUpgrade: _migrate,
+        onOpen: (d) async {
+          // Write-ahead logging + a generous cache is what keeps the UI at
+          // 0 jank while a day is being edited.
+          await d.execute('PRAGMA journal_mode = WAL');
+          await d.execute('PRAGMA synchronous = NORMAL');
+          await d.execute('PRAGMA cache_size = -8000'); // ~8 MB
+          await d.execute('PRAGMA temp_store = MEMORY');
+        },
+      ),
+    );
+    return _db!;
+  }
+
+  Future<Directory> _dataDir() async {
+    final d = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(d.path, 'data'));
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  /// Where photos / documents / exports live.
+  Future<Directory> filesDir(String bucket) async {
+    final d = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(d.path, bucket));
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  Future<void> close() async {
+    await _db?.close();
+    _db = null;
+  }
+
+  Future<void> _migrate(Database d, int from, int to) async {
+    if (from < 1) {
+      for (final stmt in _schemaV1) {
+        await d.execute(stmt);
+      }
+      await _seedV1(d);
+    }
+    // future: if (from < 2) { ... }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SCHEMA
+// ---------------------------------------------------------------------------
+
+const _schemaV1 = <String>[
+  // ----- identity ---------------------------------------------------------
+  '''
+  CREATE TABLE users (
+    id TEXT PRIMARY KEY,
+    phone TEXT,
+    email TEXT,
+    name TEXT NOT NULL DEFAULT '',
+    avatar_path TEXT,
+    auth_provider TEXT NOT NULL DEFAULT 'phone',   -- phone | google
+    role TEXT NOT NULL DEFAULT 'owner',            -- owner | manager | supervisor | accountant | viewer
+    company_name TEXT NOT NULL DEFAULT '',
+    company_phone TEXT,
+    company_email TEXT,
+    company_gstin TEXT,
+    company_address TEXT,
+    company_logo_path TEXT,
+    created_at INTEGER NOT NULL,
+    last_login_at INTEGER,
+    onboarded INTEGER NOT NULL DEFAULT 0
+  )''',
+  'CREATE UNIQUE INDEX ux_users_phone ON users(phone) WHERE phone IS NOT NULL',
+  'CREATE UNIQUE INDEX ux_users_email ON users(email) WHERE email IS NOT NULL',
+
+  // ----- subscription / billing of the app itself -------------------------
+  '''
+  CREATE TABLE subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    plan TEXT NOT NULL DEFAULT 'free',       -- free | pro
+    status TEXT NOT NULL DEFAULT 'active',   -- active | expired | pending
+    started_at INTEGER,
+    expires_at INTEGER,
+    source TEXT,                             -- payment | coupon | trial
+    payment_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_sub_user ON subscriptions(user_id, status)',
+  '''
+  CREATE TABLE coupons (
+    code TEXT PRIMARY KEY,
+    percent INTEGER NOT NULL,                -- 20 | 50 | 100
+    label TEXT,
+    expires_at INTEGER,
+    max_redemptions INTEGER NOT NULL DEFAULT 1,
+    redeemed_count INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  )''',
+  '''
+  CREATE TABLE coupon_redemptions (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    payment_id TEXT,
+    redeemed_at INTEGER NOT NULL,
+    FOREIGN KEY(code) REFERENCES coupons(code) ON DELETE CASCADE
+  )''',
+  // one-time redemption per user is enforced in the DB, not just in code
+  'CREATE UNIQUE INDEX ux_redeem_once ON coupon_redemptions(code, user_id)',
+  '''
+  CREATE TABLE payments (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    plan TEXT NOT NULL DEFAULT 'pro',
+    months INTEGER NOT NULL DEFAULT 1,
+    gross_paise INTEGER NOT NULL,
+    discount_paise INTEGER NOT NULL DEFAULT 0,
+    payable_paise INTEGER NOT NULL,
+    coupon_code TEXT,
+    method TEXT NOT NULL,                    -- upi_intent | upi_qr | card | netbanking | coupon_full
+    app_hint TEXT,                           -- gpay | phonepe | paytm | bhim | other
+    status TEXT NOT NULL DEFAULT 'created',  -- created | pending_verification | success | failed | expired
+    utr TEXT,
+    gateway TEXT,                            -- razorpay | upi_direct | none
+    gateway_order_id TEXT,
+    gateway_payment_id TEXT,
+    gateway_signature TEXT,
+    idempotency_key TEXT NOT NULL,
+    failure_reason TEXT,
+    created_at INTEGER NOT NULL,
+    verified_at INTEGER
+  )''',
+  'CREATE UNIQUE INDEX ux_pay_idem ON payments(idempotency_key)',
+  'CREATE INDEX ix_pay_user ON payments(user_id, created_at DESC)',
+
+  // ----- sites ------------------------------------------------------------
+  '''
+  CREATE TABLE sites (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    code TEXT,
+    client_name TEXT,
+    city TEXT,
+    state TEXT,
+    address TEXT,
+    status TEXT NOT NULL DEFAULT 'active',   -- active | inactive | delayed | completed
+    project_value_paise INTEGER NOT NULL DEFAULT 0,
+    budget_paise INTEGER NOT NULL DEFAULT 0,
+    start_date INTEGER,
+    end_date INTEGER,
+    progress_percent REAL NOT NULL DEFAULT 0,
+    progress_manual INTEGER NOT NULL DEFAULT 1, -- 0 = derive from work items
+    incharge TEXT,
+    contact TEXT,
+    notes TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )''',
+  'CREATE INDEX ix_sites_live ON sites(deleted_at, status, pinned DESC, sort_order)',
+
+  // ----- one row per calendar day per site --------------------------------
+  '''
+  CREATE TABLE site_days (
+    id TEXT PRIMARY KEY,
+    site_id TEXT NOT NULL,
+    day_number INTEGER NOT NULL,
+    date INTEGER NOT NULL,                   -- midnight epoch millis
+    weather TEXT,
+    work_done TEXT,
+    notes TEXT,
+    worker_count INTEGER NOT NULL DEFAULT 0,
+    -- cached rollups, recomputed on every entry write (keeps lists instant)
+    labour_paise INTEGER NOT NULL DEFAULT 0,
+    material_paise INTEGER NOT NULL DEFAULT 0,
+    machinery_paise INTEGER NOT NULL DEFAULT 0,
+    fuel_paise INTEGER NOT NULL DEFAULT 0,
+    transport_paise INTEGER NOT NULL DEFAULT 0,
+    management_paise INTEGER NOT NULL DEFAULT 0,
+    other_paise INTEGER NOT NULL DEFAULT 0,
+    expense_paise INTEGER NOT NULL DEFAULT 0,   -- sum of all above
+    received_paise INTEGER NOT NULL DEFAULT 0,  -- money received that day
+    unpaid_paise INTEGER NOT NULL DEFAULT 0,    -- amount - paid, across entries
+    locked INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE
+  )''',
+  'CREATE UNIQUE INDEX ux_day_date ON site_days(site_id, date)',
+  'CREATE INDEX ix_day_site ON site_days(site_id, deleted_at, date DESC)',
+
+  // ----- THE flexible line item table ------------------------------------
+  // Handles every "type" the user can invent: 6 masons @ ₹800, cement
+  // ₹1,00,000, 2-inch metal nails ₹5,000, JCB 4 hrs, diesel 20 L, tea ₹150.
+  '''
+  CREATE TABLE day_entries (
+    id TEXT PRIMARY KEY,
+    site_day_id TEXT NOT NULL,
+    site_id TEXT NOT NULL,
+    date INTEGER NOT NULL,
+    kind TEXT NOT NULL,          -- labour|material|machinery|fuel|transport|management|other|received
+    category TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    qty REAL NOT NULL DEFAULT 1,
+    unit TEXT NOT NULL DEFAULT 'nos',
+    rate_paise INTEGER NOT NULL DEFAULT 0,
+    amount_paise INTEGER NOT NULL DEFAULT 0,
+    paid_paise INTEGER NOT NULL DEFAULT 0,
+    people INTEGER NOT NULL DEFAULT 0,   -- head count for labour rows
+    hours REAL NOT NULL DEFAULT 0,       -- machinery hours / overtime
+    vendor TEXT,
+    bill_no TEXT,
+    remark TEXT,
+    material_id TEXT,
+    labour_id TEXT,
+    machinery_id TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_day_id) REFERENCES site_days(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_entry_day ON day_entries(site_day_id, deleted_at, kind, sort_order)',
+  'CREATE INDEX ix_entry_site ON day_entries(site_id, deleted_at, date)',
+  'CREATE INDEX ix_entry_kind ON day_entries(site_id, kind, deleted_at, date)',
+  // A named worker can only be marked once per day — the attendance register
+  // and the money ledger are the same rows, so they can never disagree.
+  'CREATE UNIQUE INDEX ux_entry_labour_day ON day_entries(site_day_id, labour_id) WHERE labour_id IS NOT NULL AND deleted_at IS NULL',
+
+  // ----- masters ----------------------------------------------------------
+  '''
+  CREATE TABLE labour (
+    id TEXT PRIMARY KEY,
+    site_id TEXT,
+    name TEXT NOT NULL,
+    phone TEXT,
+    category TEXT NOT NULL DEFAULT 'Helper',  -- Mason, Helper, Welder, Fitter...
+    daily_rate_paise INTEGER NOT NULL DEFAULT 0,
+    id_proof TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    notes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )''',
+  'CREATE INDEX ix_labour_site ON labour(site_id, deleted_at, active)',
+  '''
+  CREATE TABLE materials (
+    id TEXT PRIMARY KEY,
+    site_id TEXT,                          -- null = company wide
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'General',
+    unit TEXT NOT NULL DEFAULT 'nos',
+    rate_paise INTEGER NOT NULL DEFAULT 0,
+    opening_qty REAL NOT NULL DEFAULT 0,
+    stock_qty REAL NOT NULL DEFAULT 0,
+    min_qty REAL NOT NULL DEFAULT 0,       -- low-stock alert threshold
+    hsn TEXT,
+    notes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )''',
+  'CREATE INDEX ix_mat_site ON materials(site_id, deleted_at, category)',
+  '''
+  CREATE TABLE inventory_txns (
+    id TEXT PRIMARY KEY,
+    material_id TEXT NOT NULL,
+    site_id TEXT,
+    site_day_id TEXT,
+    type TEXT NOT NULL,                    -- in | out | adjust
+    qty REAL NOT NULL,
+    rate_paise INTEGER NOT NULL DEFAULT 0,
+    amount_paise INTEGER NOT NULL DEFAULT 0,
+    date INTEGER NOT NULL,
+    ref TEXT,
+    remark TEXT,
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(material_id) REFERENCES materials(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_inv_mat ON inventory_txns(material_id, deleted_at, date DESC)',
+  '''
+  CREATE TABLE machinery (
+    id TEXT PRIMARY KEY,
+    site_id TEXT,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'Other',    -- JCB, Crane, Mixer, Tractor...
+    reg_no TEXT,
+    owned INTEGER NOT NULL DEFAULT 0,      -- 1 owned, 0 hired
+    hourly_rate_paise INTEGER NOT NULL DEFAULT 0,
+    operator TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )''',
+  'CREATE INDEX ix_mach_site ON machinery(site_id, deleted_at, active)',
+
+  // ----- progress / measurement / billing --------------------------------
+  '''
+  CREATE TABLE work_items (
+    id TEXT PRIMARY KEY,
+    site_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    unit TEXT NOT NULL DEFAULT 'sqm',
+    qty REAL NOT NULL DEFAULT 0,
+    done_qty REAL NOT NULL DEFAULT 0,
+    rate_paise INTEGER NOT NULL DEFAULT 0,
+    planned_value_paise INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_wi_site ON work_items(site_id, deleted_at, sort_order)',
+  '''
+  CREATE TABLE measurements (
+    id TEXT PRIMARY KEY,
+    site_id TEXT NOT NULL,
+    site_day_id TEXT,
+    work_item_id TEXT,
+    label TEXT NOT NULL DEFAULT '',
+    shape TEXT NOT NULL DEFAULT 'cuboid',  -- rect|cuboid|circle|cylinder|triangle|trapezoid|custom
+    nos REAL NOT NULL DEFAULT 1,
+    length REAL NOT NULL DEFAULT 0,
+    width REAL NOT NULL DEFAULT 0,
+    height REAL NOT NULL DEFAULT 0,
+    deduction REAL NOT NULL DEFAULT 0,
+    result REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'm3',
+    date INTEGER NOT NULL,
+    notes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_meas_site ON measurements(site_id, deleted_at, date DESC)',
+  '''
+  CREATE TABLE ra_bills (
+    id TEXT PRIMARY KEY,
+    site_id TEXT NOT NULL,
+    number TEXT NOT NULL,
+    from_date INTEGER,
+    to_date INTEGER,
+    date INTEGER NOT NULL,
+    gross_paise INTEGER NOT NULL DEFAULT 0,
+    previous_paise INTEGER NOT NULL DEFAULT 0,
+    deduction_paise INTEGER NOT NULL DEFAULT 0,
+    retention_percent REAL NOT NULL DEFAULT 0,
+    retention_paise INTEGER NOT NULL DEFAULT 0,
+    tax_percent REAL NOT NULL DEFAULT 18,
+    tax_paise INTEGER NOT NULL DEFAULT 0,
+    net_paise INTEGER NOT NULL DEFAULT 0,
+    received_paise INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'draft',  -- draft|submitted|approved|paid
+    notes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_ra_site ON ra_bills(site_id, deleted_at, date DESC)',
+  '''
+  CREATE TABLE ra_bill_items (
+    id TEXT PRIMARY KEY,
+    ra_bill_id TEXT NOT NULL,
+    work_item_id TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    qty REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'nos',
+    rate_paise INTEGER NOT NULL DEFAULT 0,
+    amount_paise INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(ra_bill_id) REFERENCES ra_bills(id) ON DELETE CASCADE
+  )''',
+  '''
+  CREATE TABLE site_payments (
+    id TEXT PRIMARY KEY,
+    site_id TEXT NOT NULL,
+    ra_bill_id TEXT,
+    direction TEXT NOT NULL DEFAULT 'in',   -- in = from client, out = to vendor
+    date INTEGER NOT NULL,
+    amount_paise INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'upi',       -- cash|cheque|upi|neft|rtgs|other
+    party TEXT,
+    ref TEXT,
+    notes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_spay_site ON site_payments(site_id, deleted_at, date DESC)',
+
+  // ----- issues / tasks ---------------------------------------------------
+  '''
+  CREATE TABLE issues (
+    id TEXT PRIMARY KEY,
+    site_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'issue',    -- issue | task
+    title TEXT NOT NULL,
+    description TEXT,
+    priority TEXT NOT NULL DEFAULT 'medium', -- low|medium|high|critical
+    status TEXT NOT NULL DEFAULT 'open',     -- open|in_progress|resolved|closed
+    assignee TEXT,
+    due_date INTEGER,
+    resolved_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_issue_site ON issues(site_id, deleted_at, status, priority)',
+
+  // ----- documents / photos ----------------------------------------------
+  '''
+  CREATE TABLE documents (
+    id TEXT PRIMARY KEY,
+    site_id TEXT,
+    site_day_id TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT 'photo',    -- photo|pdf|drawing|other
+    file_path TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    tag TEXT,
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )''',
+  'CREATE INDEX ix_doc_site ON documents(site_id, deleted_at, created_at DESC)',
+  'CREATE INDEX ix_doc_day ON documents(site_day_id, deleted_at)',
+
+  // ----- alerts (in-app notification centre) ------------------------------
+  '''
+  CREATE TABLE alerts (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,                    -- delayed_site|critical_site|abnormal_expense|outstanding|low_stock|task_deadline
+    site_id TEXT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT 'info', -- info|warning|critical
+    dedupe_key TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )''',
+  'CREATE UNIQUE INDEX ux_alert_dedupe ON alerts(dedupe_key)',
+  'CREATE INDEX ix_alert_feed ON alerts(resolved, read, created_at DESC)',
+
+  // ----- calculators ------------------------------------------------------
+  '''
+  CREATE TABLE calc_history (
+    id TEXT PRIMARY KEY,
+    calc_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    inputs_json TEXT NOT NULL DEFAULT '{}',
+    result_text TEXT NOT NULL DEFAULT '',
+    site_id TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )''',
+  'CREATE INDEX ix_calc_hist ON calc_history(calc_id, created_at DESC)',
+  '''
+  CREATE TABLE calc_favorites (
+    calc_id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL
+  )''',
+  '''
+  CREATE TABLE custom_formulas (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    expression TEXT NOT NULL,
+    vars_json TEXT NOT NULL DEFAULT '[]',
+    unit TEXT,
+    notes TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )''',
+
+  // ----- key/value settings ----------------------------------------------
+  '''
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )''',
+
+  // ----- sync outbox (server not built yet, but every write is captured) --
+  '''
+  CREATE TABLE outbox (
+    id TEXT PRIMARY KEY,
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    op TEXT NOT NULL,                      -- insert | update | delete
+    payload_json TEXT,
+    parent_entity TEXT,                    -- for parent/child ordering
+    parent_id TEXT,
+    created_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    synced_at INTEGER,
+    error TEXT
+  )''',
+  'CREATE INDEX ix_outbox_pending ON outbox(synced_at, created_at)',
+
+  // ----- audit trail ------------------------------------------------------
+  '''
+  CREATE TABLE audit_log (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    action TEXT NOT NULL,
+    entity TEXT,
+    entity_id TEXT,
+    detail TEXT,
+    created_at INTEGER NOT NULL
+  )''',
+  'CREATE INDEX ix_audit ON audit_log(created_at DESC)',
+];
+
+Future<void> _seedV1(Database d) async {
+  final t = nowMs();
+
+  // Launch coupons. 100% exists so you can hand out free access without
+  // touching a payment gateway at all.
+  const seeded = [
+    ('SITEBAHI20', 20, 'Launch offer — 20% off', 500),
+    ('SITEBAHI50', 50, 'Festive offer — 50% off', 200),
+    ('SITEBAHI100', 100, 'Complimentary access — 100% off', 50),
+    ('WELCOME20', 20, 'Welcome 20% off', 1000),
+  ];
+  for (final (code, pct, label, max) in seeded) {
+    await d.insert('coupons', {
+      'code': code,
+      'percent': pct,
+      'label': label,
+      'expires_at': DateTime(DateTime.now().year + 2, 12, 31).millisecondsSinceEpoch,
+      'max_redemptions': max,
+      'redeemed_count': 0,
+      'active': 1,
+      'created_at': t,
+    });
+  }
+
+  for (final (k, v) in const [
+    ('theme_mode', 'system'),
+    ('currency', 'INR'),
+    ('date_format', 'dd MMM yyyy'),
+    ('default_unit_system', 'metric'),
+    ('abnormal_expense_multiplier', '2.5'),
+    ('low_stock_alerts', '1'),
+    ('site_delay_grace_days', '7'),
+    ('db_seeded_at', ''),
+  ]) {
+    await d.insert('settings', {'key': k, 'value': v});
+  }
+  await d.update('settings', {'value': '$t'}, where: 'key = ?', whereArgs: ['db_seeded_at']);
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers every repository uses.
+// ---------------------------------------------------------------------------
+
+/// Records a write for future server sync. Cheap, fire-and-forget-ish.
+Future<void> enqueueOutbox(
+  DatabaseExecutor d, {
+  required String entity,
+  required String entityId,
+  required String op,
+  String? parentEntity,
+  String? parentId,
+  String? payloadJson,
+}) async {
+  await d.insert('outbox', {
+    'id': newId(),
+    'entity': entity,
+    'entity_id': entityId,
+    'op': op,
+    'payload_json': payloadJson,
+    'parent_entity': parentEntity,
+    'parent_id': parentId,
+    'created_at': nowMs(),
+  });
+}
+
+Future<void> writeAudit(
+  DatabaseExecutor d, {
+  String? userId,
+  required String action,
+  String? entity,
+  String? entityId,
+  String? detail,
+}) async {
+  await d.insert('audit_log', {
+    'id': newId(),
+    'user_id': userId,
+    'action': action,
+    'entity': entity,
+    'entity_id': entityId,
+    'detail': detail,
+    'created_at': nowMs(),
+  });
+}
+
+int asInt(Object? v, [int fallback = 0]) => switch (v) {
+      int i => i,
+      num n => n.toInt(),
+      String s => int.tryParse(s) ?? fallback,
+      _ => fallback,
+    };
+
+double asDouble(Object? v, [double fallback = 0]) => switch (v) {
+      double d => d,
+      num n => n.toDouble(),
+      String s => double.tryParse(s) ?? fallback,
+      _ => fallback,
+    };
+
+String asStr(Object? v, [String fallback = '']) => v == null ? fallback : v.toString();
+bool asBool(Object? v) => asInt(v) != 0;
+int? asIntOrNull(Object? v) => v == null ? null : asInt(v);

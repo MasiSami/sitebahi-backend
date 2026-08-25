@@ -1,0 +1,60 @@
+name: sitebahi
+description: "SITEBAHI - Know Every Site. Control Every Rupee."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # ---- state ----
+  provider: ^6.1.2
+
+  # ---- storage (SQLite everywhere) ----
+  sqflite: ^2.4.1
+  sqflite_common_ffi: ^2.3.4
+  sqlite3_flutter_libs: ^0.5.27
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.3.5
+
+  # ---- utils / ui ----
+  intl: ^0.20.2
+  fl_chart: ^0.70.2
+  qr_flutter: ^4.1.0
+  url_launcher: ^6.3.1
+  crypto: ^3.0.6
+
+  # ---- export (PDF + XLSX) ----
+  pdf: ^3.11.3
+  archive: ^4.0.2
+  share_plus: ^10.1.4
+
+  # ---- attachments ----
+  image_picker: ^1.1.2
+  file_selector: ^1.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/fonts/
+  fonts:
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Poppins-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Poppins-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Poppins-Bold.ttf
+          weight: 700
