@@ -175,14 +175,74 @@ Each script checks its toolchain first and explains what is missing rather than
 dumping a compiler error, and each runs `flutter analyze` and `flutter test`
 before it builds — a release that does not pass those does not get made.
 
-**Windows also needs** Visual Studio (Community is fine) with the *Desktop
-development with C++* workload, including MSVC v143 or v142 build tools, C++
-CMake tools for Windows, and the Windows 10/11 SDK. The installer step needs
-[Inno Setup 6](https://jrsoftware.org/isdl.php); without it the portable folder
-is still built.
+### Windows prerequisites
 
-**Android also needs** the Android SDK. Installing Android Studio and opening it
-once is the least painful route; then run `flutter doctor --android-licenses`.
+A C++ compiler, CMake and the Windows SDK. The route that actually works is
+**Build Tools 2022** — the compiler on its own, no IDE — from
+[aka.ms/vs/17/release/vs_BuildTools.exe](https://aka.ms/vs/17/release/vs_BuildTools.exe),
+run as administrator:
+
+```bash
+vs_BuildTools.exe --installPath D:\BuildTools --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --quiet --norestart --nocache --wait
+```
+
+About 3.5 GB, and it can live on any drive.
+
+Two traps, both of which cost real time here:
+
+- **Ask for the workload, not the components.** Flutter checks with
+  `vswhere -requires Microsoft.VisualStudio.Workload.VCTools`, and that id is
+  only recorded when `VCTools` is installed *as a workload*. Adding
+  `VC.Tools.x86.x64` and `VC.CMake.Project` individually puts every file in
+  place — `cl.exe`, `cmake.exe`, the SDK headers — and `flutter doctor` still
+  reports "missing necessary components", because it never looks at the files.
+- **Do not try to add C++ to an existing Visual Studio 2019.**
+  `vs_installer modify --add ...` on 16.11 (installer 3.8.2122) exits 87
+  (`ERROR_INVALID_PARAMETER`) in six seconds, changes nothing, and writes no log.
+
+The installer step also needs [Inno Setup 6](https://jrsoftware.org/isdl.php).
+Without it the portable folder is still built.
+
+**Developer Mode must be on**, for Android builds as much as Windows ones.
+Flutter creates symlinks for any app that uses plugins, and without it
+`flutter pub get` stops at *"Building with plugins requires symlink support"* and
+no build of any kind can start. `start ms-settings:developers`, or as
+administrator:
+
+```bash
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
+```
+
+### Android prerequisites
+
+The SDK, which does **not** require Android Studio. The command-line tools are
+155 MB against roughly 4 GB, and carry everything a build needs:
+
+```bash
+flutter config --android-sdk D:\Android\Sdk
+sdkmanager --sdk_root=D:\Android\Sdk "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+flutter doctor --android-licenses
+```
+
+A JDK 17 is also needed — `sdkmanager` rejects Java 24 — and `JAVA_HOME` must
+point at it.
+
+### Building on a machine with 8 GB of RAM
+
+`android/gradle.properties` is already tuned for one, and the comments there
+explain each value. Two are load-bearing:
+
+- `org.gradle.jvmargs=-Xmx3G`. The Flutter template's `-Xmx8G` cannot even
+  start: the JVM reserves the full 12 GB of address space up front.
+- `kotlin.incremental=false`. With it on, `assembleRelease` died 17 minutes in
+  on `:image_picker_android:compileReleaseKotlin` — *"Could not close
+  incremental caches"* — with free memory at 0.66 GB. Incremental compilation
+  only speeds up a *second* compile, which a release build never does.
+
+Also: **do not run a build through Task Scheduler.** It kills the Gradle process
+tree partway through with `0xC000013A`, which looks exactly like a crash and
+took two failed attempts to identify. Launch it as a detached process instead.
+
 
 ---
 

@@ -50,10 +50,32 @@ if not errorlevel 1 (
     echo.
     findstr /C:"MSVC" /C:"CMake tools" /C:"Windows 10 SDK" /C:"Windows 11 SDK" "%DOC%"
     echo.
-    echo      Fix it: open "Visual Studio Installer" - Modify -
-    echo      Workloads tab, tick "Desktop development with C++", then the
-    echo      Individual components tab and tick the items listed above.
-    echo      About 6 GB. Then run this script again.
+    echo      The reliable fix is Build Tools 2022 - the compiler with no IDE
+    echo      attached. Download vs_BuildTools.exe from https://aka.ms/vs/17/release/vs_BuildTools.exe
+    echo      and run, as administrator:
+    echo.
+    echo        vs_BuildTools.exe --installPath D:\BuildTools ^^
+    echo            --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended ^^
+    echo            --quiet --norestart --nocache --wait
+    echo.
+    echo      Install it wherever you like; it is about 3.5 GB.
+    echo.
+    echo      Two things worth knowing, both learned the hard way:
+    echo.
+    echo      * Ask for the WORKLOAD, not just the components. Flutter checks with
+    echo        vswhere -requires Microsoft.VisualStudio.Workload.VCTools, and that
+    echo        id is only recorded when VCTools is installed as a workload. Adding
+    echo        VC.Tools.x86.x64 and VC.CMake.Project on their own puts every file
+    echo        in place - cl.exe, cmake.exe, the SDK headers - and flutter doctor
+    echo        still says "missing necessary components", because it never looks
+    echo        at the files.
+    echo.
+    echo      * Do not try to add C++ to an existing Visual Studio 2019 with
+    echo        `vs_installer modify --add`. On 16.11 with installer 3.8.2122 that
+    echo        exits 87 ^(ERROR_INVALID_PARAMETER^) in six seconds, changes
+    echo        nothing, and writes no log at all.
+    echo.
+    echo      Then run this script again.
     goto :fail
 )
 
