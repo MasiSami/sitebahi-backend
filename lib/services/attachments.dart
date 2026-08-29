@@ -47,8 +47,11 @@ class Attachments {
   static const _repo = DocumentRepo();
   static final _picker = ImagePicker();
 
-  /// The camera is only offered where there is one.
-  static bool get cameraAvailable => Platform.isAndroid || Platform.isIOS;
+  /// Where the phone's own camera app can be handed the job. It focuses better
+  /// than any preview of ours and asks for its own permission, so on a phone this
+  /// is always the route taken. A PC has no such app; there the in-app camera in
+  /// `lib/ui/camera_sheet.dart` drives the webcam instead.
+  static bool get systemCamera => Platform.isAndroid || Platform.isIOS;
 
   /// Extensions worth offering in the file dialog. Anything else can still be
   /// chosen through "All files" — this list only sets the default filter.
@@ -56,6 +59,37 @@ class Attachments {
     'pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic',
     'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt', 'dwg', 'dxf',
   ];
+
+  static const _imageExtensions = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'bmp', 'gif'];
+
+  /// Each dialog filter is spelled out three ways because each platform reads a
+  /// different one: Windows the extensions, Android the MIME types, iOS the
+  /// uniform type identifiers. Leaving a platform's field out makes its dialog
+  /// silently show everything.
+  static const _imageGroup = XTypeGroup(
+    label: 'Images',
+    extensions: _imageExtensions,
+    mimeTypes: ['image/*'],
+    uniformTypeIdentifiers: ['public.image'],
+  );
+
+  static const _docGroup = XTypeGroup(
+    label: 'Documents & images',
+    extensions: _docExtensions,
+    mimeTypes: ['image/*', 'application/pdf', 'text/*'],
+    uniformTypeIdentifiers: ['public.image', 'public.content'],
+  );
+
+  /// Pictures on a PC, so "choose a photo" opens where photos actually are
+  /// instead of wherever the last file dialog happened to be. Null everywhere
+  /// else, which the file dialogs read as "your usual place".
+  static Future<String?> _picturesDir() async {
+    if (!Platform.isWindows) return null;
+    final home = Platform.environment['USERPROFILE'];
+    if (home == null || home.isEmpty) return null;
+    final dir = Directory(p.join(home, 'Pictures'));
+    return dir.existsSync() ? dir.path : null;
+  }
 
   /// One photo from the camera or the gallery.
   static Future<DocumentFile?> takePhoto({
@@ -79,12 +113,26 @@ class Attachments {
   }
 
   /// Several photos at once — the usual case at the end of a day.
+  ///
+  /// On a phone this is the OS photo gallery. A PC has no gallery, so there it is
+  /// an image dialog that opens in Pictures; [pickImageFiles] is the same dialog
+  /// without a starting folder, which is the honest difference between "gallery"
+  /// and "this device" on a desktop.
   static Future<List<DocumentFile>> pickPhotos({
     required String siteId,
     String? siteDayId,
     String type = DocType.photo,
     String? tag,
   }) async {
+    if (!systemCamera) {
+      return pickImageFiles(
+        siteId: siteId,
+        siteDayId: siteDayId,
+        type: type,
+        tag: tag,
+        startInPictures: true,
+      );
+    }
     final shots = await _picker.pickMultiImage(
       maxWidth: AppConfig.maxPhotoDimension.toDouble(),
       maxHeight: AppConfig.maxPhotoDimension.toDouble(),
@@ -98,6 +146,52 @@ class Attachments {
     return out;
   }
 
+  /// Image files from anywhere on the device — a folder, a pen drive, a WhatsApp
+  /// download. The gallery route above cannot reach those on a phone, which is
+  /// why this exists there too and not only on a PC.
+  ///
+  /// These are copied at their original size: unlike the camera and gallery
+  /// routes there is no resizing step here, so a 5 MB photo is stored as 5 MB.
+  /// That is the trade for keeping the file exactly as the user chose it.
+  static Future<List<DocumentFile>> pickImageFiles({
+    required String siteId,
+    String? siteDayId,
+    String type = DocType.photo,
+    String? tag,
+    bool startInPictures = false,
+  }) async {
+    final picked = await openFiles(
+      acceptedTypeGroups: const [_imageGroup, XTypeGroup(label: 'All files')],
+      initialDirectory: startInPictures ? await _picturesDir() : null,
+    );
+    final out = <DocumentFile>[];
+    for (final f in picked) {
+      final saved = await _store(File(f.path), siteId: siteId, siteDayId: siteDayId, type: type, tag: tag);
+      if (saved != null) out.add(saved);
+    }
+    return out;
+  }
+
+  /// Files a photo the in-app camera just took. The capture lives in a temp
+  /// folder, so it is moved into the store and the temp copy dropped.
+  static Future<DocumentFile?> saveCapture(
+    String path, {
+    required String siteId,
+    String? siteDayId,
+    String type = DocType.photo,
+    String title = '',
+    String? tag,
+  }) async {
+    final src = File(path);
+    final saved = await _store(src, siteId: siteId, siteDayId: siteDayId, type: type, title: title, tag: tag);
+    try {
+      if (src.existsSync()) await src.delete();
+    } on Object {
+      // The photo is safely copied; a leftover temp file is the OS's problem.
+    }
+    return saved;
+  }
+
   /// Any file at all — a PDF bill, a drawing, a spreadsheet.
   static Future<List<DocumentFile>> pickFiles({
     required String siteId,
@@ -106,10 +200,7 @@ class Attachments {
     String? tag,
   }) async {
     final picked = await openFiles(
-      acceptedTypeGroups: [
-        const XTypeGroup(label: 'Documents & images', extensions: _docExtensions),
-        const XTypeGroup(label: 'All files'),
-      ],
+      acceptedTypeGroups: const [_docGroup, XTypeGroup(label: 'All files')],
     );
     final out = <DocumentFile>[];
     for (final f in picked) {

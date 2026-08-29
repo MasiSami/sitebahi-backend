@@ -43,3 +43,15 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Build-time secrets. secrets.properties signs the Pro activation codes; the
+# keystore and its password sign the APK. Publishing either would let anyone
+# mint activation codes or ship an update that installs over a real user's app.
+secrets.properties
+**/*.jks
+**/*.keystore
+key.properties
+
+# A stray SDK download once landed here when sdkmanager was pointed at a
+# relative --sdk_root. It is 1.1 GB of tooling, not project source.
+/AndroidSdk/

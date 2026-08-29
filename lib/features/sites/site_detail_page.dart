@@ -15,6 +15,7 @@ import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
 import '../../ui/widgets.dart';
+import 'rates_section.dart';
 import 'sites_page.dart' show siteMenu;
 
 class SiteDetailPage extends StatefulWidget {
@@ -183,6 +184,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     ),
                   ),
                   Gap.l,
+                  // A contractor payment lands in the day ledger and may open a
+                  // day that was not there before, so the list below is reloaded.
+                  WorkRatesSection(siteId: site.id, siteName: site.name, onPaid: _reloadAll),
+                  Gap.l,
                   SectionTitle(
                     'Daily record',
                     subtitle: _days.isEmpty
@@ -190,17 +195,31 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                         : '${_days.length} day${_days.length == 1 ? '' : 's'} • tap a day to see what was spent',
                     icon: Icons.calendar_month_rounded,
                     padding: const EdgeInsets.only(bottom: 8),
-                    trailing: _days.length > 1
-                        ? IconButton(
-                            tooltip: _ascending ? 'Newest first' : 'Day 1 first',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              setState(() => _ascending = !_ascending);
-                              _load();
-                            },
-                            icon: Icon(_ascending ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 18),
-                          )
-                        : null,
+                    trailing: _days.isEmpty
+                        ? null
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_days.length > 1)
+                                IconButton(
+                                  tooltip: _ascending ? 'Newest first' : 'Day 1 first',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () {
+                                    setState(() => _ascending = !_ascending);
+                                    _load();
+                                  },
+                                  icon: Icon(
+                                      _ascending ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                                      size: 18),
+                                ),
+                              IconButton(
+                                tooltip: 'Remove a day',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _removeDayFlow,
+                                icon: const Icon(Icons.playlist_remove_rounded, size: 20),
+                              ),
+                            ],
+                          ),
                   ),
                   if (_loading)
                     const LoadingState()
@@ -222,7 +241,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                           await Navigator.pushNamed(context, Routes.siteDay, arguments: d.id);
                           await _reloadAll();
                         },
-                        onLongPress: () => _dayMenu(d),
+                        onMenu: () => _dayMenu(d),
                       ),
                 ],
               ),
@@ -230,14 +249,130 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           ],
         ),
       ),
-      floatingActionButton: _days.isEmpty
-          ? null
-          : FloatingActionButton.extended(
+      // Two buttons, because a site page has two things worth starting: today's
+      // record, and a rate agreed with a party. The rate button sits above the
+      // day button rather than beside it so neither label has to be truncated on
+      // a narrow phone.
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.extended(
+            heroTag: 'rate-fab',
+            onPressed: () => addRateFlow(context, siteId: site.id, siteName: site.name),
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            foregroundColor: AppColor.primaryDark,
+            elevation: 2,
+            icon: const Icon(Icons.handshake_outlined, size: 19),
+            label: const Text('Work rate'),
+          ),
+          if (_days.isNotEmpty) ...[
+            Gap.s,
+            FloatingActionButton.extended(
+              heroTag: 'day-fab',
               onPressed: _addDay,
               icon: const Icon(Icons.add_rounded),
               label: Text('Day ${_days.length + 1}'),
             ),
+          ],
+        ],
+      ),
     );
+  }
+
+  /// "Remove a day" as an explicit choice, because the per-day menu is not
+  /// somewhere a user thinks to look for a delete — and on a desktop there is no
+  /// long-press to discover.
+  Future<void> _removeDayFlow() async {
+    if (_days.isEmpty) return;
+    final byNumber = [..._days]..sort((a, b) => a.dayNumber.compareTo(b.dayNumber));
+    final last = byNumber.last;
+    final choice = await showActionSheet<String>(
+      context,
+      title: 'Remove a day',
+      actions: [
+        SheetAction(
+          icon: Icons.undo_rounded,
+          label: 'Remove day ${last.dayNumber}',
+          note: '${Fmt.date(last.date)}'
+              '${last.expensePaise > 0 ? ' • ${Fmt.money(last.expensePaise)} recorded' : ' • nothing recorded'}',
+          value: 'last',
+          destructive: true,
+        ),
+        const SheetAction(
+          icon: Icons.list_alt_rounded,
+          label: 'Pick which day to remove',
+          note: 'Days after it are renumbered',
+          value: 'pick',
+        ),
+        if (byNumber.any((d) => d.isEmpty))
+          SheetAction(
+            icon: Icons.cleaning_services_rounded,
+            label: 'Remove all empty days',
+            note: '${byNumber.where((d) => d.isEmpty).length} day(s) with nothing recorded',
+            value: 'empty',
+            destructive: true,
+          ),
+      ],
+    );
+    if (choice == null || !mounted) return;
+
+    switch (choice) {
+      case 'last':
+        await _deleteDay(last);
+      case 'pick':
+        final id = await showActionSheet<String>(
+          context,
+          title: 'Which day?',
+          actions: [
+            for (final d in byNumber)
+              SheetAction(
+                icon: Icons.event_busy_rounded,
+                label: 'Day ${d.dayNumber} • ${Fmt.date(d.date)}',
+                note: d.isEmpty ? 'nothing recorded' : Fmt.money(d.expensePaise),
+                value: d.id,
+                destructive: true,
+              ),
+          ],
+        );
+        if (id == null || !mounted) return;
+        final day = byNumber.firstWhere((d) => d.id == id);
+        await _deleteDay(day);
+      case 'empty':
+        final empties = byNumber.where((d) => d.isEmpty).toList();
+        final ok = await confirm(
+          context,
+          title: 'Remove ${empties.length} empty day${empties.length == 1 ? '' : 's'}?',
+          message: 'Only days with nothing recorded are removed. The rest are renumbered.',
+          yes: 'Remove',
+          destructive: true,
+        );
+        if (!ok || !mounted) return;
+        final app = context.read<AppState>();
+        for (final d in empties) {
+          await app.daysRepo.deleteDay(d.id);
+        }
+        await _reloadAll();
+        if (mounted) showSnack(context, '${empties.length} empty day(s) removed.');
+    }
+  }
+
+  Future<void> _deleteDay(SiteDay d) async {
+    final app = context.read<AppState>();
+    final ok = await confirm(
+      context,
+      title: 'Remove day ${d.dayNumber}?',
+      message: d.expensePaise == 0
+          ? '${Fmt.date(d.date)} has nothing recorded. The remaining days are renumbered.'
+          : '${Fmt.date(d.date)} • ${Fmt.money(d.expensePaise)} of expenses will be removed from the total. '
+              'The remaining days are renumbered.',
+      yes: 'Remove',
+      destructive: true,
+    );
+    if (!ok) return;
+    await app.daysRepo.deleteDay(d.id);
+    await _reloadAll();
+    if (mounted) showSnack(context, 'Day removed. Totals updated.');
   }
 
   Future<void> _dayMenu(SiteDay d) async {
@@ -280,19 +415,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         await app.daysRepo.updateDay(d.copyWith(locked: !d.locked));
         await _load();
       case 'delete':
-        final ok = await confirm(
-          context,
-          title: 'Delete day ${d.dayNumber}?',
-          message: '${Fmt.date(d.date)} • ${Fmt.money(d.expensePaise)} of expenses will be removed from the total. '
-              'The remaining days are renumbered.',
-          yes: 'Delete',
-          destructive: true,
-        );
-        if (ok) {
-          await app.daysRepo.deleteDay(d.id);
-          await _reloadAll();
-          if (mounted) showSnack(context, 'Day deleted. Totals updated.');
-        }
+        await _deleteDay(d);
     }
   }
 }
@@ -310,6 +433,7 @@ class _TotalCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final th = Theme.of(context);
     final profit = totals.profitPaise;
+    final contractor = totals.kind(EntryKind.contractor);
     return SbCard(
       onTap: () => Navigator.pushNamed(context, Routes.siteTotal, arguments: site.id),
       padding: const EdgeInsets.all(16),
@@ -348,6 +472,23 @@ class _TotalCard extends StatelessWidget {
             ],
           ),
           const Divider(height: 20),
+          // What the invested figure above is made of. Shown only once contractor
+          // money exists — on a site run with own labour the split would just
+          // repeat the total back.
+          if (contractor > 0) ...[
+            MoneyRow(
+              label: 'Paid to contractors',
+              paise: contractor,
+              note: 'Inside total invested',
+              icon: Icons.handshake_outlined,
+            ),
+            MoneyRow(
+              label: 'Site work & material',
+              paise: totals.investedPaise - contractor,
+              note: 'Labour, material, machinery, the rest',
+              icon: Icons.construction_outlined,
+            ),
+          ],
           MoneyRow(label: 'Received from client', paise: totals.receivedPaise, icon: Icons.south_west_rounded),
           if (site.projectValuePaise > 0)
             MoneyRow(
@@ -398,8 +539,8 @@ class _TotalCard extends StatelessWidget {
 class _DayRow extends StatelessWidget {
   final SiteDay day;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
-  const _DayRow({required this.day, required this.onTap, required this.onLongPress});
+  final VoidCallback onMenu;
+  const _DayRow({required this.day, required this.onTap, required this.onMenu});
 
   @override
   Widget build(BuildContext context) {
@@ -408,7 +549,7 @@ class _DayRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: SbCard(
         onTap: onTap,
-        onLongPress: onLongPress,
+        onLongPress: onMenu,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         child: Row(
           children: [
@@ -456,6 +597,7 @@ class _DayRow extends StatelessWidget {
                         : [
                             if (day.workerCount > 0) '${day.workerCount} workers',
                             if (day.labourPaise > 0) 'labour ${Fmt.moneyShort(day.labourPaise)}',
+                            if (day.contractorPaise > 0) 'contractor ${Fmt.moneyShort(day.contractorPaise)}',
                             if (day.materialPaise > 0) 'material ${Fmt.moneyShort(day.materialPaise)}',
                             if (day.machineryPaise > 0) 'machinery ${Fmt.moneyShort(day.machineryPaise)}',
                             if (day.fuelPaise > 0) 'fuel ${Fmt.moneyShort(day.fuelPaise)}',
@@ -497,6 +639,17 @@ class _DayRow extends StatelessWidget {
               ],
             ),
             const Icon(Icons.chevron_right_rounded, size: 18, color: AppColor.faint),
+            // A visible button, not only a long-press: on a desktop there is no
+            // long-press gesture to find, and "remove this day" has to be
+            // reachable with a mouse.
+            IconButton(
+              tooltip: 'Day options',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+              onPressed: onMenu,
+              icon: const Icon(Icons.more_vert_rounded, size: 18, color: AppColor.muted),
+            ),
           ],
         ),
       ),

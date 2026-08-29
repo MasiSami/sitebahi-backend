@@ -399,19 +399,58 @@ class MiniProgress extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 /// Allows digits with at most one decimal point (and an optional leading `-`).
+///
+/// Scanned by hand rather than with `^-?\d*\.?\d*$`, which is what this used to
+/// be. That pattern has two `\d*` either side of an optional `.`, so on text that
+/// fails to match — digits followed by one stray character, exactly what a paste
+/// of the wrong thing looks like — the engine tries every way of splitting the
+/// digits between them: quadratic in the length. A formatter runs on the UI
+/// thread for every keystroke *and* for every paste, so a few thousand pasted
+/// characters is a visible freeze rather than a rejected edit. One pass over the
+/// code units cannot behave that way.
+///
+/// [_maxLen] is a backstop for the same reason. Nothing legitimate needs it —
+/// thirteen integer digits is ten thousand crore — but without it a megabyte
+/// pasted into an amount field is accepted, and the cost then moves to laying the
+/// text out, where this class can no longer help.
 class DecimalFormatter extends TextInputFormatter {
   final bool allowNegative;
   final int decimals;
   const DecimalFormatter({this.allowNegative = false, this.decimals = 4});
 
+  static const _maxLen = 24;
+
+  static const _dash = 0x2D;
+  static const _dot = 0x2E;
+  static const _zero = 0x30;
+  static const _nine = 0x39;
+
   @override
   TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue now) {
     final t = now.text;
     if (t.isEmpty) return now;
-    final re = allowNegative ? RegExp(r'^-?\d*\.?\d*$') : RegExp(r'^\d*\.?\d*$');
-    if (!re.hasMatch(t)) return old;
-    final dot = t.indexOf('.');
-    if (dot >= 0 && t.length - dot - 1 > decimals) return old;
+    if (t.length > _maxLen) return old;
+
+    var i = 0;
+    if (allowNegative && t.codeUnitAt(0) == _dash) i = 1;
+
+    // -1 until a decimal point is seen, then the count of digits after it.
+    var afterDot = -1;
+    for (; i < t.length; i++) {
+      final c = t.codeUnitAt(i);
+      if (c >= _zero && c <= _nine) {
+        if (afterDot >= 0 && ++afterDot > decimals) return old;
+        continue;
+      }
+      // A second point, a letter, a space, a Devanagari digit: reject the edit
+      // rather than silently dropping the character, so the field never shows
+      // something different from what was typed.
+      if (c == _dot && afterDot < 0) {
+        afterDot = 0;
+        continue;
+      }
+      return old;
+    }
     return now;
   }
 }
@@ -1024,43 +1063,99 @@ Future<T?> showFormSheet<T>(
   );
 }
 
-/// Action list in a sheet (the "…" menu on cards).
+/// Action list in a sheet (the "…" menu on cards) — a centred dialog on desktop,
+/// a bottom sheet on phones.
+///
+/// The list scrolls and the sheet is allowed past the default height cap. It was
+/// neither before, so a menu of seven actions was silently cut off at the bottom
+/// of the screen and the last two — "Reports & export" and "Delete site" — could
+/// not be reached at all.
 Future<T?> showActionSheet<T>(
   BuildContext context, {
   String? title,
   required List<SheetAction<T>> actions,
-}) =>
-    showModalBottomSheet<T>(
-      context: context,
-      useSafeArea: true,
-      builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+}) {
+  Widget header(BuildContext c, {required bool dialog}) => Padding(
+        padding: EdgeInsets.fromLTRB(20, dialog ? 18 : 4, dialog ? 8 : 20, 6),
+        child: Row(
           children: [
-            if (title != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(title, style: Theme.of(c).textTheme.titleMedium),
+            Expanded(
+              child: Text(
+                title!,
+                style: Theme.of(c).textTheme.titleMedium,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (dialog) IconButton(onPressed: () => Navigator.pop(c), icon: const Icon(Icons.close_rounded)),
+          ],
+        ),
+      );
+
+  List<Widget> items(BuildContext c) => [
+        for (final a in actions)
+          ListTile(
+            leading: Icon(a.icon, color: a.destructive ? AppColor.danger : null),
+            title: Text(a.label,
+                style: TextStyle(
+                  fontWeight: FontWeight.w500,
+                  color: a.destructive ? AppColor.danger : null,
+                )),
+            subtitle: a.note == null ? null : Text(a.note!),
+            onTap: () => Navigator.pop(c, a.value),
+          ),
+      ];
+
+  if (MediaQuery.sizeOf(context).width >= Bp.medium) {
+    return showDialog<T>(
+      context: context,
+      builder: (c) => Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 400, maxHeight: MediaQuery.sizeOf(c).height * .86),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (title != null) ...[
+                header(c, dialog: true),
+                const Divider(height: 1),
+              ],
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: items(c)),
                 ),
               ),
-            for (final a in actions)
-              ListTile(
-                leading: Icon(a.icon, color: a.destructive ? AppColor.danger : null),
-                title: Text(a.label,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w500,
-                      color: a.destructive ? AppColor.danger : null,
-                    )),
-                subtitle: a.note == null ? null : Text(a.note!),
-                onTap: () => Navigator.pop(c, a.value),
-              ),
-            Gap.s,
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  return showModalBottomSheet<T>(
+    context: context,
+    useSafeArea: true,
+    // Without this the sheet is capped at 9/16 of the screen and a long menu
+    // loses its last entries off the bottom edge.
+    isScrollControlled: true,
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .86),
+    builder: (c) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (title != null) header(c, dialog: false),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: items(c)),
+            ),
+          ),
+          Gap.s,
+        ],
+      ),
+    ),
+  );
+}
 
 class SheetAction<T> {
   final IconData icon;

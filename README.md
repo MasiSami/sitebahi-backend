@@ -272,30 +272,22 @@ and must not be handed out.
 ## Payment setup
 
 Pro is charged through UPI or a card. **UPI already works out of the box** — the
-build ships with the owner's UPI id (`samimasi5088@okaxis`) baked in, so money
+build ships with the publisher's UPI id (`samimasi5088@okaxis`) baked in, so money
 reaches that bank account directly with no gateway and no commission. The payer
 sees **Saami Masi** on their confirmation screen, because UPI always shows the
 name the *bank* has registered against the id; no app can change that, in either
 direction. Nothing else is needed to start collecting.
 
-Open **Settings ▸ Payment setup** to see or change:
+**Where the money goes is not a setting.** There is no Payment-setup screen in the
+app, on purpose, for two reasons:
 
-- **UPI id (VPA)** — where the money lands. Any UPI id works: GPay, PhonePe,
-  Paytm, or a bank handle. Shows *"Built in to this build"* while the shipped
-  default is in force.
-- **Display name requested** — a hint sent to the payer's UPI app. Most apps
-  ignore it in favour of the bank's registered name, so treat it as cosmetic.
-  If a different name should appear, that means a different UPI id: ask the bank
-  for a merchant / current-account handle in the firm's name.
-- **Razorpay key id** — optional. Only needed for cards, net banking and
-  wallets. Leave it empty and the app offers UPI only, which needs no gateway
-  and costs no fee. Only ever the **public** key id here, never a secret.
+- It would show the publisher's UPI id and bank name to every single user, which
+  is nobody's business but the publisher's.
+- If a user could *edit* it, they could redirect it to their own handle, pay
+  themselves ₹1, submit that reference and be granted Pro — offline confirmation
+  can only verify that a reference was entered, not who received the money.
 
-Payers can hand off to an installed UPI app (GPay, PhonePe, Paytm or any other),
-scan a QR the app generates, or copy the UPI id. On Windows there is no UPI app
-to hand off to, so checkout shows the QR.
-
-To point a build somewhere else without editing any file:
+So the destination is compiled in, and a build points somewhere else like this:
 
 ```bash
 flutter build apk --release \
@@ -304,8 +296,19 @@ flutter build apk --release \
   --dart-define=SITEBAHI_RZP_KEY_ID=rzp_live_xxxxxxxx
 ```
 
-Anything saved in Settings beats both the `--dart-define` and the built-in
-default.
+- `SITEBAHI_UPI_VPA` — where the money lands. Any UPI id works: GPay, PhonePe,
+  Paytm, or a bank handle.
+- `SITEBAHI_UPI_NAME` — a hint sent to the payer's UPI app. Most apps ignore it
+  in favour of the bank's registered name, so treat it as cosmetic. If a
+  different name must appear, that means a different UPI id: ask the bank for a
+  merchant / current-account handle in the firm's name.
+- `SITEBAHI_RZP_KEY_ID` — optional, and only the **public** key id, never a
+  secret. Needed for cards, net banking and wallets. Leave it empty and the app
+  offers UPI only, which needs no gateway and costs no fee.
+
+Payers can hand off to an installed UPI app (GPay, PhonePe, Paytm or any other),
+scan a QR the app generates, or copy the UPI id. On Windows there is no UPI app
+to hand off to, so checkout shows the QR and the copyable id.
 
 ---
 
@@ -416,4 +419,4 @@ Stated plainly, so nothing here is a surprise:
 ---
 
 Free software. No ads, no subscriptions to anyone but you, no data leaving the
-device. Questions: `support@sitebahi.app`.
+device.

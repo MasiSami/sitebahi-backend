@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../app/state.dart';
+import '../../core/errors.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
@@ -193,7 +194,7 @@ class _AttendancePageState extends State<AttendancePage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      showSnack(context, 'Could not save the register. $e', error: true);
+      showSnack(context, friendlyError(e, 'Could not save the register'), error: true);
     }
   }
 

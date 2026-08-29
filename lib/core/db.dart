@@ -25,7 +25,7 @@ import 'package:sqflite/sqflite.dart' as mobile;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const kDbName = 'sitebahi.db';
-const kDbVersion = 1;
+const kDbVersion = 4;
 
 final _rand = Random.secure();
 
@@ -79,14 +79,38 @@ class AppDb {
         onOpen: (d) async {
           // Write-ahead logging + a generous cache is what keeps the UI at
           // 0 jank while a day is being edited.
-          await d.execute('PRAGMA journal_mode = WAL');
-          await d.execute('PRAGMA synchronous = NORMAL');
-          await d.execute('PRAGMA cache_size = -8000'); // ~8 MB
-          await d.execute('PRAGMA temp_store = MEMORY');
+          //
+          // `PRAGMA journal_mode = WAL` answers with a row holding the mode it
+          // settled on, and on Android sqflite routes execute() to
+          // SQLiteDatabase.execSQL(), which refuses any statement that returns
+          // rows ("Queries can be performed using SQLiteDatabase query or
+          // rawQuery methods only"). It has to go through rawQuery there. The
+          // three setters below return nothing, so execute() is right for them.
+          await _tune(d, 'PRAGMA journal_mode = WAL', returnsRows: true);
+          await _tune(d, 'PRAGMA synchronous = NORMAL');
+          await _tune(d, 'PRAGMA cache_size = -8000'); // ~8 MB
+          await _tune(d, 'PRAGMA temp_store = MEMORY');
         },
       ),
     );
     return _db!;
+  }
+
+  // Every pragma in onOpen is a performance hint, never a correctness
+  // requirement, so one that a platform's SQLite build will not accept must
+  // cost the user a slower app and nothing else. Before this was guarded, a
+  // single rejected pragma aborted openDatabase() and the whole app stopped at
+  // "Could not open your data".
+  Future<void> _tune(Database d, String sql, {bool returnsRows = false}) async {
+    try {
+      if (returnsRows) {
+        await d.rawQuery(sql);
+      } else {
+        await d.execute(sql);
+      }
+    } catch (_) {
+      // Deliberately ignored - see above.
+    }
   }
 
   Future<Directory> _dataDir() async {
@@ -116,7 +140,21 @@ class AppDb {
       }
       await _seedV1(d);
     }
-    // future: if (from < 2) { ... }
+    if (from < 2) {
+      for (final stmt in _schemaV2) {
+        await d.execute(stmt);
+      }
+    }
+    if (from < 3) {
+      for (final stmt in _schemaV3) {
+        await d.execute(stmt);
+      }
+    }
+    if (from < 4) {
+      for (final stmt in _schemaV4) {
+        await d.execute(stmt);
+      }
+    }
   }
 }
 
@@ -598,6 +636,83 @@ const _schemaV1 = <String>[
     created_at INTEGER NOT NULL
   )''',
   'CREATE INDEX ix_audit ON audit_log(created_at DESC)',
+];
+
+// ---------------------------------------------------------------------------
+// SCHEMA v2 — agreed work rates
+// ---------------------------------------------------------------------------
+
+/// A rate agreed with a contractor, kept separate from the day ledger on purpose.
+///
+/// A day entry records what was actually spent. This records what was *agreed*:
+/// "Rafiq, plaster, ₹22 per sq ft, 15 days". The two are different facts and
+/// conflating them was the mistake to avoid — a rate stays true across many days,
+/// and the whole point is to be able to check a day's bill against it.
+///
+/// `site_id` is nullable so a rate can be either site-specific or a standing rate
+/// the same crew charges everywhere.
+const _schemaV2 = <String>[
+  '''
+  CREATE TABLE work_rates (
+    id TEXT PRIMARY KEY,
+    site_id TEXT,
+    party_name TEXT NOT NULL,
+    work TEXT NOT NULL DEFAULT '',
+    rate_paise INTEGER NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'sqft',
+    qty REAL NOT NULL DEFAULT 0,
+    days INTEGER NOT NULL DEFAULT 0,
+    phone TEXT,
+    note TEXT,
+    agreed_on INTEGER,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE
+  )''',
+  'CREATE INDEX ix_rate_live ON work_rates(deleted_at, active, sort_order)',
+  'CREATE INDEX ix_rate_site ON work_rates(site_id, deleted_at)',
+];
+
+// ---------------------------------------------------------------------------
+// SCHEMA v3 — contractor money joins the ledger
+// ---------------------------------------------------------------------------
+
+/// Until v3 an agreed rate was reference data only: money handed to a thekedaar
+/// was recorded in `work_rates` and nowhere else, so a site's total spend left it
+/// out. v3 fixes that by making a contractor payment an ordinary day entry.
+///
+///  * `contractor_paise` is one more cached rollup on the day, summed into
+///    `expense_paise` exactly like labour or cement — so it reaches the site
+///    total, the dashboard and every report through the existing path, with no
+///    second code path that could disagree.
+///  * `work_rate_id` ties a payment back to the rate it settles, which is what
+///    lets a rate card show paid-versus-agreed without storing a running total
+///    that could drift away from the ledger.
+///
+/// Added as ALTER TABLE rather than by editing the v1 statements, so an install
+/// that already holds a year of days upgrades in place instead of being rebuilt.
+const _schemaV3 = <String>[
+  'ALTER TABLE site_days ADD COLUMN contractor_paise INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE day_entries ADD COLUMN work_rate_id TEXT',
+  'CREATE INDEX ix_entry_rate ON day_entries(work_rate_id, deleted_at)',
+];
+
+/// One bank transaction may pay for one subscription.
+///
+/// Without this, a buyer who kept their UTR and their activation code could
+/// renew for nothing for ever: both are inputs the buyer holds, and an offline
+/// activation has no other way to tell a fresh purchase from a repeat of the
+/// last one. `AccountRepo.submitUtr` refuses a duplicate with a sentence; this
+/// index is the guarantee behind it, so a future code path that forgets to ask
+/// still cannot record the same transaction twice.
+///
+/// Partial, because `utr IS NULL` is the normal state of a row that has been
+/// created but not yet paid, and there are always several of those.
+const _schemaV4 = <String>[
+  'CREATE UNIQUE INDEX ux_pay_utr ON payments(utr) WHERE utr IS NOT NULL',
 ];
 
 Future<void> _seedV1(Database d) async {

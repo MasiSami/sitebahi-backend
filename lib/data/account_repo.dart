@@ -412,6 +412,36 @@ class AccountRepo {
       return PaymentStart(payment: existing);
     }
 
+    // Nothing in this bucket — but an unfinished purchase from an earlier one is
+    // still the same purchase, and must be resumed rather than replaced.
+    //
+    // The bucket alone was not enough. An offline activation waits on a human:
+    // the buyer sends the UTR, the owner opens their bank statement, and the
+    // reply comes back minutes or hours later. Every visit to checkout after the
+    // first ten minutes used to mint a new row, which left the submitted UTR
+    // attached to a row nobody would look at again, showed the buyer an empty
+    // UTR box after they had already sent it, and stacked up abandoned
+    // `created` rows in their own payment history. The dev database had three
+    // for one attempted purchase.
+    final open = await _d.query(
+      'payments',
+      where: 'user_id = ? AND months = ? AND payable_paise = ? AND plan = ? '
+          'AND status IN (?, ?) AND ${q.coupon == null ? 'coupon_code IS NULL' : 'coupon_code = ?'}',
+      whereArgs: [
+        userId,
+        q.months,
+        q.payablePaise,
+        'pro',
+        'pending_verification', // ordered first below; a paid-and-waiting row wins
+        'created',
+        if (q.coupon != null) q.coupon!.code,
+      ],
+      // A row with a UTR on it is the one the owner is being asked about.
+      orderBy: 'CASE status WHEN \'pending_verification\' THEN 0 ELSE 1 END, created_at DESC',
+      limit: 1,
+    );
+    if (open.isNotEmpty) return PaymentStart(payment: PaymentRecord.fromMap(open.first));
+
     final zeroPayable = q.payablePaise <= 0;
     final id = newId();
     final t = nowMs();
@@ -480,16 +510,52 @@ class AccountRepo {
     return rows.map(PaymentRecord.fromMap).toList();
   }
 
-  /// User paid through a UPI app and typed the 12-digit UTR. The payment waits
-  /// for confirmation — Pro is NOT granted yet.
-  Future<void> submitUtr(String paymentId, String utr) async {
-    await _d.update(
+  /// Attaches the buyer's bank reference to a payment, once.
+  ///
+  /// Pro is **not** granted here. The money has left the buyer's account but
+  /// nothing in the app can see it arrive, so the row waits at
+  /// `pending_verification` until the owner has read their own bank statement.
+  ///
+  /// Refuses a UTR already recorded against another payment. That refusal is the
+  /// only thing standing between one payment and free renewal for ever: an
+  /// activation code is `(account, months, UTR, payment)`, and a buyer holds
+  /// every one of those inputs except the last. Reuse the transaction and the
+  /// code from last month would open the next month too — with no reverse
+  /// engineering, just a saved message.
+  ///
+  /// `ux_pay_utr` enforces the same rule in the database. The check is here as
+  /// well because the index can only refuse, and a refused write reaching the
+  /// buyer as "a second copy of something already recorded" would tell them
+  /// nothing about which number to correct.
+  Future<({bool ok, String message})> submitUtr(String paymentId, String utr) async {
+    final clean = utr.trim();
+    if (clean.isEmpty) return (ok: false, message: 'Enter the 12-digit UTR from your payment app.');
+
+    final seen = await _d.query('payments', columns: ['id', 'status'],
+        where: 'utr = ? AND id != ?', whereArgs: [clean, paymentId], limit: 1);
+    if (seen.isNotEmpty) {
+      final used = seen.first['status'] == 'success';
+      return (
+        ok: false,
+        message: used
+            ? 'That transaction has already been used to activate Pro. A new '
+                'subscription needs a new payment.'
+            : 'That UTR is already attached to another payment on this device. '
+                'Check the number, or finish that payment instead.'
+      );
+    }
+
+    final rows = await _d.update(
       'payments',
-      {'utr': utr.trim(), 'status': 'pending_verification'},
+      {'utr': clean, 'status': 'pending_verification'},
       where: 'id = ? AND status IN (?, ?)',
       whereArgs: [paymentId, 'created', 'pending_verification'],
     );
-    await writeAudit(_d, action: 'payment.utr_submitted', entity: 'payments', entityId: paymentId, detail: utr);
+    if (rows == 0) {
+      return (ok: false, message: 'This payment is no longer waiting for a UTR. Start a new one.');
+    }
+    await writeAudit(_d, action: 'payment.utr_submitted', entity: 'payments', entityId: paymentId, detail: clean);
+    return (ok: true, message: 'UTR recorded.');
   }
 
   /// The single place Pro is granted for a paid transaction. Idempotent.

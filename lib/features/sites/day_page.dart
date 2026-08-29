@@ -11,10 +11,12 @@ import 'package:provider/provider.dart';
 import '../../app/routes.dart';
 import '../../app/state.dart';
 import '../../core/config.dart';
+import '../../core/errors.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
 import '../../ui/widgets.dart';
+import 'day_photos.dart';
 import 'entry_form.dart';
 
 const _weathers = ['Clear', 'Cloudy', 'Rain', 'Heavy rain', 'Very hot', 'Cold', 'Windy'];
@@ -87,10 +89,11 @@ class _DayPageState extends State<DayPage> {
   /// Runs one write, reloads on success, and turns a refusal from the database
   /// into a sentence.
   ///
-  /// The only refusal that can reach a user is `ux_entry_labour_day`: one named
-  /// worker cannot be marked twice on the same day. That index is what keeps the
-  /// Labour ledger honest, so it must not be relaxed — but the person tapping
-  /// Save deserves to be told what happened rather than shown a stack trace.
+  /// `ux_entry_labour_day` is named here rather than left to [friendlyError]
+  /// because this screen knows what that index means: one named worker cannot be
+  /// marked twice on the same day. That index is what keeps the Labour ledger
+  /// honest, so it must not be relaxed — but the person tapping Save deserves to
+  /// be told which worker rule they hit, not the generic duplicate sentence.
   Future<bool> _write(Future<void> Function() action) async {
     try {
       await action();
@@ -101,7 +104,7 @@ class _DayPageState extends State<DayPage> {
         context,
         dup
             ? 'That worker is already marked for this day. Edit the existing row instead of adding a second one.'
-            : 'Could not save that entry. $e',
+            : friendlyError(e, 'Could not save that entry'),
         error: true,
       );
       return false;
@@ -361,6 +364,16 @@ class _DayPageState extends State<DayPage> {
                       ),
                     ],
                     Gap.l,
+                    // Day-wise photos live here, with the day's money, because
+                    // they are the same record: "this is what was done, this is
+                    // what it cost".
+                    DayPhotoStrip(
+                      siteId: d.siteId,
+                      dayId: d.id,
+                      dayNumber: d.dayNumber,
+                      locked: d.locked,
+                    ),
+                    Gap.l,
                     if (d.locked)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
@@ -495,6 +508,7 @@ class _KindSection extends StatelessWidget {
 
   static IconData iconFor(String k) => switch (k) {
         EntryKind.labour => Icons.groups_2_outlined,
+        EntryKind.contractor => Icons.handshake_outlined,
         EntryKind.material => Icons.inventory_2_outlined,
         EntryKind.machinery => Icons.precision_manufacturing_outlined,
         EntryKind.fuel => Icons.local_gas_station_outlined,
@@ -708,6 +722,7 @@ class _DayMetaFormState extends State<_DayMetaForm> {
                   notes: n.isEmpty ? null : n,
                   workerCount: widget.day.workerCount,
                   labourPaise: widget.day.labourPaise,
+                  contractorPaise: widget.day.contractorPaise,
                   materialPaise: widget.day.materialPaise,
                   machineryPaise: widget.day.machineryPaise,
                   fuelPaise: widget.day.fuelPaise,

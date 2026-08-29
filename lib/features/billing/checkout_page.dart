@@ -4,8 +4,8 @@
 ///
 ///  1. `startPayment` writes a `payments` row keyed by a deterministic
 ///     idempotency key, so a double tap re-uses the row instead of buying twice.
-///  2. The payer picks a UPI app (Google Pay / PhonePe / Paytm / any) or scans
-///     the QR. Money goes straight into the owner's bank account.
+///  2. The payer scans the QR — or copies the UPI id and pastes it into their own
+///     UPI app. Money goes straight into the owner's bank account.
 ///  3. The payer types the 12-digit UTR. The row becomes
 ///     `pending_verification` — **Pro is not granted here**. Opening a payment
 ///     app proves nothing.
@@ -13,8 +13,22 @@
 ///     Entering it calls `confirmPayment`, which is the single place a paid
 ///     transaction grants Pro, and is idempotent.
 ///
-/// Card and net banking need a gateway; when no Razorpay key is configured the
-/// option is disabled with the reason shown, never faked.
+/// UPI is the only route on this screen: one account, reached either by handing
+/// the payment to an installed UPI app or by scanning the QR. There is no card
+/// option, because a card needs a gateway that this build has no key for, and
+/// offering a button that cannot possibly charge is worse than not offering it.
+///
+/// Which of the two UPI routes appears is decided by [Payments.availableMethods],
+/// not by this file guessing:
+///
+///   * Phone — "Pay with a UPI app" comes first. The deep link carries the payee
+///     *and the amount*, so the payer confirms rather than types. Copy-and-paste
+///     cannot do that: it fills in the payee and leaves the amount to be typed by
+///     hand, which is exactly where a mismatched payment comes from. The QR stays
+///     underneath for anyone paying from a second device.
+///   * PC — QR only, and the note says so. A desktop has no UPI app to open, so
+///     telling a Windows user to paste the id into "your UPI app" describes
+///     something that is not on the machine in front of them.
 library;
 
 import 'package:flutter/material.dart';
@@ -46,8 +60,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   PaySetup? _setup;
   PaymentRecord? _payment;
-  String _method = PayMethod.upiIntent;
-  UpiApp _upiApp = UpiApp.any;
   String? _error;
   bool _busy = false;
 
@@ -72,14 +84,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   Future<void> _init() async {
-    final setup = await PaySetup.load(app.settings);
+    final setup = PaySetup.publisher();
     if (!mounted) return;
-    final pay = Payments(setup);
-    final available = pay.availableMethods();
-    setState(() {
-      _setup = setup;
-      if (available.isNotEmpty && !available.contains(_method)) _method = available.first;
-    });
+    setState(() => _setup = setup);
+    // The QR encodes the payment id, so the row has to exist before anything can
+    // be drawn. Creating it here rather than behind a button is safe: the id is
+    // derived from account + months + coupon, so coming back to this screen
+    // re-uses the same row instead of stacking up abandoned ones.
+    if (setup.hasVpa) await _ensurePayment();
   }
 
   // ---- step 1: create (or re-use) the payment row -------------------------
@@ -90,9 +102,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final start = await app.accounts.startPayment(
       userId: app.userId,
       q: quote,
-      method: _method,
-      appHint: _method == PayMethod.upiIntent ? _upiApp.id : null,
-      gateway: _method == PayMethod.card || _method == PayMethod.netbanking ? 'razorpay' : 'upi_direct',
+      method: PayMethod.upiQr,
+      gateway: 'upi_direct',
     );
     if (!mounted) return null;
     if (start.alreadyPaid) {
@@ -111,36 +122,41 @@ class _CheckoutPageState extends State<CheckoutPage> {
     return start.payment;
   }
 
-  // ---- step 2: hand off to a UPI app or show the QR -----------------------
-
-  Future<void> _payByApp(UpiApp target) async {
-    setState(() {
-      _upiApp = target;
-      _error = null;
-      _busy = true;
-    });
-    final p = await _ensurePayment();
-    if (p == null || !mounted) {
-      if (mounted) setState(() => _busy = false);
-      return;
-    }
-    final launch = await Payments(_setup!).upi.open(
-          amountPaise: p.payablePaise,
-          reference: p.id,
-          note: Payments(_setup!).noteFor(p.months),
-          app: target,
-        );
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _error = launch.error;
-      if (launch.opened) _claimedPaid = true;
-    });
-  }
+  // ---- step 2: the payer sends the money ----------------------------------
 
   Future<void> _copyVpa() async {
     await Clipboard.setData(ClipboardData(text: _setup!.vpa));
     if (mounted) showSnack(context, 'UPI id copied — paste it in any UPI app.');
+  }
+
+  /// Hands the payment to an installed UPI app, amount already filled in.
+  ///
+  /// Only reachable where [Payments.availableMethods] says the intent is
+  /// possible, i.e. Android and iOS. A failure here is not fatal — the QR is
+  /// still on screen — so it is reported and nothing else changes.
+  Future<void> _payWithApp(PaySetup setup) async {
+    final p = await _ensurePayment();
+    if (p == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final r = await Payments(setup).upi.open(
+          amountPaise: p.payablePaise,
+          reference: p.id,
+          note: Payments(setup).noteFor(p.months),
+        );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      // Not shown as a payment error: nothing was charged and nothing failed on
+      // our side. The QR below still works.
+      _error = r.opened ? null : r.error;
+    });
+    if (r.opened) {
+      showSnack(context, 'Finish the payment in your UPI app, then come back '
+          'and enter the UTR.');
+    }
   }
 
   // ---- step 3: UTR ---------------------------------------------------------
@@ -157,14 +173,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
     });
     final p = await _ensurePayment();
     if (p == null || !mounted) return;
-    await app.accounts.submitUtr(p.id, utr);
+    final r = await app.accounts.submitUtr(p.id, utr);
     final fresh = await app.accounts.payment(p.id);
     if (!mounted) return;
     setState(() {
       _payment = fresh;
       _busy = false;
+      // A refusal here is almost always the same mistake — the UTR of a payment
+      // already used — so it belongs beside the field, not in a snackbar that
+      // slides away while they are still reading it.
+      _error = r.ok ? null : r.message;
     });
-    showSnack(context, 'Reference saved. Send it to the owner to switch Pro on.');
+    if (r.ok) {
+      showSnack(context, 'Reference saved. Send it to the owner to switch Pro on.');
+    }
   }
 
   Future<void> _shareDetails() async {
@@ -196,10 +218,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
       userId: p.userId,
       months: p.months,
       reference: reference,
+      paymentId: p.id,
     );
     if (!ok) {
       setState(() => _error = 'That activation code does not match this payment. '
-          'Check the UTR is exactly as you sent it.');
+          'Check that the UTR and the payment ref are exactly as you sent them.');
       return;
     }
     setState(() {
@@ -258,26 +281,36 @@ class _CheckoutPageState extends State<CheckoutPage> {
                       _AmountCard(quote: quote),
                       Gap.l,
 
-                      if (!setup.hasVpa && !setup.hasRazorpay)
+                      if (!setup.hasVpa)
                         _NotSetUp(th: th)
                       else ...[
-                        const SectionTitle(
-                          'How do you want to pay?',
-                          icon: Icons.account_balance_wallet_outlined,
-                          padding: EdgeInsets.only(bottom: 8),
+                        if (Payments(setup).availableMethods().contains(PayMethod.upiIntent)) ...[
+                          const SectionTitle(
+                            'Pay from this phone',
+                            subtitle: 'Opens your UPI app with the payee and the '
+                                'amount already filled in.',
+                            icon: Icons.account_balance_wallet_rounded,
+                            padding: EdgeInsets.only(bottom: 10),
+                          ),
+                          FilledButton.icon(
+                            onPressed: _busy ? null : () => _payWithApp(setup),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                            label: const Text('Pay with a UPI app'),
+                          ),
+                          Gap.l,
+                          const _OrDivider(),
+                          Gap.l,
+                        ],
+                        SectionTitle(
+                          Payments(setup).availableMethods().contains(PayMethod.upiIntent)
+                              ? 'Or scan from another device'
+                              : 'Scan this code to pay',
+                          subtitle: 'Works with every UPI app — Google Pay, PhonePe, '
+                              'Paytm, or your own bank app.',
+                          icon: Icons.qr_code_2_rounded,
+                          padding: const EdgeInsets.only(bottom: 10),
                         ),
-                        _MethodPicker(
-                          setup: setup,
-                          value: _method,
-                          onChanged: (m) => setState(() {
-                            _method = m;
-                            _error = null;
-                          }),
-                        ),
-                        Gap.l,
-                        if (_method == PayMethod.upiIntent) _upiApps(setup),
-                        if (_method == PayMethod.upiQr) _qr(setup),
-                        if (_method == PayMethod.card || _method == PayMethod.netbanking) _cardBlock(setup),
+                        _qr(setup),
                       ],
 
                       if (_error != null) ...[
@@ -301,73 +334,33 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   // ---- blocks -------------------------------------------------------------
 
-  Widget _upiApps(PaySetup setup) {
-    final th = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final a in UpiApp.values)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: SbCard(
-              onTap: _busy ? null : () => _payByApp(a),
-              padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
-              child: Row(
-                children: [
-                  Icon(_upiIcon(a), size: 21, color: AppColor.primaryDark),
-                  Gap.m,
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(a.label, style: th.textTheme.titleSmall),
-                        Text(
-                          a == UpiApp.any
-                              ? 'Let the phone show every UPI app installed'
-                              : 'Opens ${a.label} with the amount filled in',
-                          style: th.textTheme.labelSmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.arrow_forward_rounded, size: 17, color: AppColor.faint),
-                ],
-              ),
-            ),
-          ),
-        Gap.s,
-        _Note(
-          text: 'Paying to ${setup.vpa}. Money reaches the account directly — '
-              'SITEBAHI never holds it.',
-          tone: AppColor.muted,
-          icon: Icons.info_outline_rounded,
-        ),
-      ],
-    );
-  }
-
-  static IconData _upiIcon(UpiApp a) => switch (a) {
-        UpiApp.gpay => Icons.g_mobiledata_rounded,
-        UpiApp.phonepe => Icons.phone_android_rounded,
-        UpiApp.paytm => Icons.account_balance_wallet_rounded,
-        UpiApp.any => Icons.apps_rounded,
-      };
-
   Widget _qr(PaySetup setup) {
     final th = Theme.of(context);
     final p = _payment;
 
+    // The row is created in initState, so this is a blink at most — but the
+    // amount line underneath has to say the real payable figure, and that comes
+    // off the row, so nothing is drawn until it exists.
     if (p == null) {
-      // The QR encodes the payment id, so the row has to exist first.
-      return Center(
-        child: FilledButton.icon(
-          onPressed: _busy ? null : () async {
-            setState(() => _busy = true);
-            await _ensurePayment();
-            if (mounted) setState(() => _busy = false);
-          },
-          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-          label: const Text('Show the QR code'),
+      return SizedBox(
+        height: 260,
+        child: Center(
+          child: _error == null
+              ? const CircularProgressIndicator(strokeWidth: 2.5)
+              : OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          setState(() {
+                            _busy = true;
+                            _error = null;
+                          });
+                          await _ensurePayment();
+                          if (mounted) setState(() => _busy = false);
+                        },
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                  label: const Text('Try again'),
+                ),
         ),
       );
     }
@@ -378,71 +371,72 @@ class _CheckoutPageState extends State<CheckoutPage> {
           note: Payments(setup).noteFor(p.months),
         );
 
-    return SbCard(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: R.rCard),
-            child: QrImageView(
-              data: payload,
-              version: QrVersions.auto,
-              size: 220,
-              gapless: true,
-              backgroundColor: Colors.white,
-              errorStateBuilder: (_, __) => const SizedBox(
-                height: 220,
-                child: Center(child: Text('Could not draw the QR.')),
-              ),
-            ),
-          ),
-          Gap.m,
-          Text('Scan with any UPI app', style: th.textTheme.titleSmall),
-          Text('${Fmt.money(p.payablePaise)} to ${setup.vpa}', style: th.textTheme.bodySmall),
-          Gap.m,
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _copyVpa,
-                icon: const Icon(Icons.copy_rounded, size: 16),
-                label: const Text('Copy UPI id'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _cardBlock(PaySetup setup) {
-    if (!setup.hasRazorpay) {
-      return _Note(
-        text: RazorpayGateway.unavailableMessage,
-        tone: AppColor.warning,
-        icon: Icons.credit_card_off_rounded,
-      );
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        FilledButton.icon(
-          onPressed: _busy
-              ? null
-              : () async {
-                  setState(() => _busy = true);
-                  final p = await _ensurePayment();
-                  if (p == null || !mounted) return;
-                  final r = await Payments(setup).razorpay.open(payment: p);
-                  if (!mounted) return;
-                  setState(() {
-                    _busy = false;
-                    _error = r.error;
-                  });
-                },
-          icon: const Icon(Icons.credit_card_rounded, size: 18),
-          label: Text('Pay ${Fmt.money(quote.payablePaise)} by card'),
+        SbCard(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: R.rCard),
+                child: QrImageView(
+                  data: payload,
+                  version: QrVersions.auto,
+                  size: 220,
+                  gapless: true,
+                  backgroundColor: Colors.white,
+                  errorStateBuilder: (_, __) => const SizedBox(
+                    height: 220,
+                    child: Center(child: Text('Could not draw the QR.')),
+                  ),
+                ),
+              ),
+              Gap.m,
+              Text('${Fmt.money(p.payablePaise)} to ${setup.vpa}', style: th.textTheme.titleSmall),
+              Text('The amount is already filled in — nothing to type.',
+                  style: th.textTheme.bodySmall, textAlign: TextAlign.center),
+              Gap.m,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _copyVpa,
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: const Text('Copy UPI id'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Gap.m,
+        // What to do next depends on what the payer is sitting in front of. A
+        // phone cannot scan a code on its own screen; a PC has no UPI app to
+        // paste into at all, and `blockedReason` is where that sentence lives so
+        // the screen and the payment layer cannot drift apart.
+        if (PaySetup.canLaunchUpiApp)
+          const _Note(
+            text: 'Paying from this same device? Use "Pay with a UPI app" above — '
+                'or tap "Copy UPI id", paste it as the payee and send the amount '
+                'shown.',
+            tone: AppColor.info,
+            icon: Icons.smartphone_rounded,
+          )
+        else
+          _Note(
+            text: Payments(setup).blockedReason(PayMethod.upiIntent) ??
+                'Scan this code with your phone.',
+            tone: AppColor.info,
+            icon: Icons.smartphone_rounded,
+          ),
+        Gap.s,
+        _Note(
+          text: 'Paying to ${setup.vpa}. Money reaches the account directly — '
+              'SITEBAHI never holds it.',
+          tone: AppColor.muted,
+          icon: Icons.info_outline_rounded,
         ),
       ],
     );
@@ -512,7 +506,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         if (waiting) ...[
           Gap.l,
           _Note(
-            text: 'Reference saved. Send these details to ${AppConfig.supportEmail} '
+            text: 'Reference saved. Tap "Send to owner" above to pass these details on, '
                 'and you will get an 8-character activation code back.',
             tone: AppColor.info,
             icon: Icons.hourglass_top_rounded,
@@ -581,70 +575,6 @@ class _AmountCard extends StatelessWidget {
   }
 }
 
-class _MethodPicker extends StatelessWidget {
-  final PaySetup setup;
-  final String value;
-  final ValueChanged<String> onChanged;
-  const _MethodPicker({required this.setup, required this.value, required this.onChanged});
-
-  static const _all = [PayMethod.upiIntent, PayMethod.upiQr, PayMethod.card];
-
-  @override
-  Widget build(BuildContext context) {
-    final th = Theme.of(context);
-    final pay = Payments(setup);
-    final available = pay.availableMethods();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final m in _all)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: SbCard(
-              onTap: available.contains(m) ? () => onChanged(m) : null,
-              color: m == value ? AppColor.primaryTint : null,
-              borderColor: m == value ? AppColor.primary.withValues(alpha: .4) : null,
-              padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-              child: Row(
-                children: [
-                  Icon(
-                    m == value ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-                    size: 19,
-                    color: available.contains(m) ? AppColor.primary : AppColor.faint,
-                  ),
-                  Gap.m,
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          PayMethod.label(m),
-                          style: th.textTheme.titleSmall?.copyWith(
-                            color: available.contains(m) ? null : AppColor.faint,
-                          ),
-                        ),
-                        Text(
-                          pay.blockedReason(m) ??
-                              switch (m) {
-                                PayMethod.upiIntent => 'Google Pay, PhonePe, Paytm or any UPI app',
-                                PayMethod.upiQr => 'Scan with the phone that has your UPI app',
-                                _ => 'Debit, credit or net banking',
-                              },
-                          style: th.textTheme.labelSmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 class _NotSetUp extends StatelessWidget {
   final ThemeData th;
   const _NotSetUp({required this.th});
@@ -667,9 +597,9 @@ class _NotSetUp extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'This build has no UPI id and no gateway key, so there is nothing to '
-              'pay into. Open Settings ▸ Payment Setup and add the UPI id that '
-              'should receive the money.',
+              'This build was made without a UPI id, so there is nothing to pay '
+              'into. Nothing you can do on this screen will fix that — please '
+              'contact whoever gave you the app.',
               style: th.textTheme.bodySmall,
             ),
           ],
@@ -692,6 +622,27 @@ class _Note extends StatelessWidget {
         Icon(icon, size: 15, color: tone),
         Gap.s,
         Expanded(child: Text(text, style: th.textTheme.labelSmall?.copyWith(color: tone, height: 1.45))),
+      ],
+    );
+  }
+}
+
+/// Separates the two ways of paying, so the QR underneath reads as an
+/// alternative rather than a second step the payer still has to complete.
+class _OrDivider extends StatelessWidget {
+  const _OrDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    final th = Theme.of(context);
+    return Row(
+      children: [
+        const Expanded(child: Divider(height: 1)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text('or', style: th.textTheme.labelSmall?.copyWith(color: AppColor.muted)),
+        ),
+        const Expanded(child: Divider(height: 1)),
       ],
     );
   }

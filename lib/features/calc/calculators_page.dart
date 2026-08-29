@@ -18,6 +18,7 @@ import '../../ui/widgets.dart';
 import 'basic_calc_page.dart';
 import 'calc_form_page.dart';
 import 'formula_page.dart';
+import 'sections_page.dart';
 import 'unit_convert_page.dart';
 
 // ---------------------------------------------------------------------------
@@ -30,6 +31,7 @@ Widget calcScreenFor(CalcDef def, {Map<String, String>? initial}) => switch (def
       'basic' => BasicCalcPage(def: def, initialExpression: initial?['expr']),
       'units' => UnitConvertPage(def: def, initial: initial),
       'formula' => const FormulaPage(),
+      'sections' => SectionsPage(def: def),
       _ => CalcFormPage(def: def, initial: initial),
     };
 

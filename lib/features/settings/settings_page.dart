@@ -1,18 +1,18 @@
 /// Settings — the screen that decides how the rest of the app behaves.
 ///
-/// Four blocks matter more than the rest:
+/// Three blocks matter more than the rest:
 ///
-///  * **Payment setup** writes the UPI id, payee name, Razorpay key and mode
-///    that [PaySetup.load] reads at checkout. Nothing about collecting money is
-///    compiled into the binary, so the owner can change where payments land
-///    without a new build.
 ///  * **Defaults** feed the alert engine (abnormal-spend multiplier, delay
 ///    grace, low-stock) and billing (GST, retention). Editing them here changes
 ///    every future calculation, never a past one.
 ///  * **Backup** is a real SQLite snapshot, not a settings dump. Restore
 ///    replaces the live ledger, so it is gated behind a typed confirmation.
-///  * **Sign-in mode** is honest about Demo OTP: it works fully offline, and the
-///    screen says exactly what it does instead of implying real SMS.
+///  * **Sign-in** shows the signed-in account and nothing about anybody else.
+///
+/// There is deliberately no "Payment setup" block. Where subscription money
+/// lands is publisher config compiled into the build ([PaySetup.publisher]) —
+/// showing it here exposed the publisher's UPI id and legal name to every user,
+/// and letting it be *edited* here was a payment bypass.
 library;
 
 import 'dart:io';
@@ -52,8 +52,6 @@ class SettingsPage extends StatelessWidget {
                 const _Formats(),
                 Gap.l,
                 const _Defaults(),
-                Gap.l,
-                const _PaymentSetup(),
                 Gap.l,
                 const _SignIn(),
                 Gap.l,
@@ -463,203 +461,6 @@ class _Defaults extends StatelessWidget {
     if (raw == null) return;
     final clamped = raw < min ? min : (raw > max ? max : raw);
     await app.setPref(key, integer ? '${clamped.round()}' : Fmt.qty(clamped));
-  }
-}
-
-// ---------------------------------------------------------------------------
-// payment setup
-// ---------------------------------------------------------------------------
-
-class _PaymentSetup extends StatelessWidget {
-  const _PaymentSetup();
-
-  @override
-  Widget build(BuildContext context) {
-    final app = context.watch<AppState>();
-    // Nothing saved means the build's own default is in force, which is what
-    // checkout will actually use — so that is what this screen must show.
-    // Reporting "Not set" while payments work would be a lie in both directions.
-    final savedVpa = app.pref(SKey.upiVpa).trim();
-    final vpa = savedVpa.isEmpty ? AppConfig.defaultUpiVpa.trim() : savedVpa;
-    final builtIn = savedVpa.isEmpty && vpa.isNotEmpty;
-    final savedPayee = app.pref(SKey.upiPayeeName).trim();
-    final payee = savedPayee.isEmpty ? AppConfig.defaultUpiPayeeName.trim() : savedPayee;
-    final rzp = app.pref(SKey.razorpayKeyId).trim().isEmpty
-        ? AppConfig.defaultRazorpayKeyId.trim()
-        : app.pref(SKey.razorpayKeyId).trim();
-    final mode = app.pref(SKey.paymentMode, 'upi_direct');
-    final vpaOk = PaySetup.validVpa(vpa);
-
-    return _Block(
-      title: 'Payment setup',
-      subtitle: 'Where subscription money lands',
-      icon: Icons.account_balance_outlined,
-      footer: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.info_outline_rounded, size: 14, color: AppColor.faint),
-              Gap.s,
-              const Expanded(
-                child: Text(
-                  'About the name buyers see: a UPI app shows the name your bank '
-                  'has registered against the UPI id — the app can only request a '
-                  'display name, not set it. To show a business name instead of '
-                  'your own, ask your bank for a merchant UPI id '
-                  '(yourfirm@hdfcbank) or use a gateway checkout.',
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      children: [
-        _Row(
-          icon: Icons.qr_code_2_rounded,
-          title: 'UPI id',
-          subtitle: vpa.isEmpty
-              ? 'Not set — buyers cannot pay yet'
-              : !vpaOk
-                  ? 'Looks wrong — expected name@bank'
-                  : builtIn
-                      ? 'Built in to this build. Google Pay, PhonePe, Paytm and QR all use it.'
-                      : 'Google Pay, PhonePe, Paytm and QR all use this',
-          value: vpa.isEmpty ? 'Add' : vpa,
-          tone: vpa.isEmpty || !vpaOk ? AppColor.danger : null,
-          onTap: () => _editPayment(context, app),
-        ),
-        _Row(
-          icon: Icons.badge_outlined,
-          title: 'Display name requested',
-          subtitle: 'Sent as a hint to the payer\'s UPI app',
-          value: payee.isEmpty ? AppConfig.appName : payee,
-          onTap: () => _editPayment(context, app),
-        ),
-        _Row(
-          icon: Icons.credit_card_outlined,
-          title: 'Card and net banking',
-          subtitle: rzp.isEmpty
-              ? 'Off — needs a Razorpay key. UPI works without one.'
-              : 'On via Razorpay key ${_mask(rzp)}',
-          value: rzp.isEmpty ? 'Off' : 'On',
-          onTap: () => _editPayment(context, app),
-        ),
-        _Row(
-          icon: Icons.alt_route_rounded,
-          title: 'Preferred method',
-          subtitle: 'What checkout offers first',
-          value: mode == 'razorpay' ? 'Gateway' : 'UPI direct',
-          onTap: () async {
-            final pick = await showActionSheet<String>(
-              context,
-              title: 'Preferred method',
-              actions: const [
-                SheetAction(
-                  value: 'upi_direct',
-                  label: 'UPI direct',
-                  icon: Icons.qr_code_2_rounded,
-                  note: 'Straight to your bank, no commission',
-                ),
-                SheetAction(
-                  value: 'razorpay',
-                  label: 'Gateway',
-                  icon: Icons.credit_card_outlined,
-                  note: 'Cards and net banking, needs a Razorpay key',
-                ),
-              ],
-            );
-            if (pick != null) await app.setPref(SKey.paymentMode, pick);
-          },
-        ),
-      ],
-    );
-  }
-
-  static String _mask(String key) =>
-      key.length <= 8 ? key : '${key.substring(0, 8)}…${key.substring(key.length - 3)}';
-
-  static Future<void> _editPayment(BuildContext context, AppState app) async {
-    // Prefilled with whatever is in force, saved or built in. Opening this sheet
-    // and pressing Save must not quietly wipe the default that was working.
-    String effective(String key, String fallback) {
-      final saved = app.pref(key).trim();
-      return saved.isEmpty ? fallback.trim() : saved;
-    }
-
-    final vpa = TextEditingController(text: effective(SKey.upiVpa, AppConfig.defaultUpiVpa));
-    final payee =
-        TextEditingController(text: effective(SKey.upiPayeeName, AppConfig.defaultUpiPayeeName));
-    final rzp =
-        TextEditingController(text: effective(SKey.razorpayKeyId, AppConfig.defaultRazorpayKeyId));
-
-    final ok = await showFormSheet<bool>(
-      context,
-      title: 'Payment setup',
-      builder: (ctx) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SbField(
-            controller: vpa,
-            label: 'Your UPI id',
-            hint: 'yourname@okhdfcbank',
-            autofocus: true,
-            capitalization: TextCapitalization.none,
-            keyboardType: TextInputType.emailAddress,
-            helper: 'Money reaches this account directly. No gateway takes a cut.',
-          ),
-          Gap.m,
-          SbField(
-            controller: payee,
-            label: 'Display name to request',
-            hint: AppConfig.appName,
-            capitalization: TextCapitalization.words,
-            helper: 'Most UPI apps override this with your bank\'s registered name.',
-          ),
-          Gap.m,
-          SbField(
-            controller: rzp,
-            label: 'Razorpay key id',
-            hint: 'rzp_live_…  (optional)',
-            capitalization: TextCapitalization.none,
-            helper: 'Only needed for cards and net banking. Leave blank for UPI only.',
-          ),
-          Gap.m,
-          Container(
-            padding: const EdgeInsets.all(11),
-            decoration: BoxDecoration(color: AppColor.warningTint, borderRadius: R.rInput),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.lock_outline_rounded, size: 15, color: AppColor.warning),
-                Gap.s,
-                Expanded(
-                  child: Text(
-                    'Never put a Razorpay secret key here. Only the public key id '
-                    '(rzp_live_… or rzp_test_…) belongs in an app that people install.',
-                    style: Theme.of(ctx).textTheme.labelSmall,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Gap.l,
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-
-    final v = vpa.text.trim();
-    if (v.isNotEmpty && !PaySetup.validVpa(v)) {
-      showSnack(context, 'That UPI id does not look right. Expected something like name@okhdfcbank.', error: true);
-      return;
-    }
-    await app.setPref(SKey.upiVpa, v);
-    await app.setPref(SKey.upiPayeeName, payee.text.trim());
-    await app.setPref(SKey.razorpayKeyId, rzp.text.trim());
-    if (context.mounted) showSnack(context, 'Payment setup saved.');
   }
 }
 

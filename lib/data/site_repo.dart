@@ -161,6 +161,7 @@ class SiteRepo {
       COALESCE(SUM(worker_count),0)      AS workers,
       COUNT(*)                           AS days,
       COALESCE(SUM(labour_paise),0)      AS labour,
+      COALESCE(SUM(contractor_paise),0)  AS contractor,
       COALESCE(SUM(material_paise),0)    AS material,
       COALESCE(SUM(machinery_paise),0)   AS machinery,
       COALESCE(SUM(fuel_paise),0)        AS fuel,
@@ -180,6 +181,7 @@ class SiteRepo {
       workerDays: asInt(r['workers']),
       byKind: {
         EntryKind.labour: asInt(r['labour']),
+        EntryKind.contractor: asInt(r['contractor']),
         EntryKind.material: asInt(r['material']),
         EntryKind.machinery: asInt(r['machinery']),
         EntryKind.fuel: asInt(r['fuel']),
@@ -492,6 +494,7 @@ class DayRepo {
       materialId: draft.materialId,
       labourId: draft.labourId,
       machineryId: draft.machineryId,
+      workRateId: draft.workRateId,
       sortOrder: draft.sortOrder > 0 ? draft.sortOrder : asInt(orderRow.first['n'], 1),
       createdAt: t,
       updatedAt: t,
@@ -555,6 +558,7 @@ class DayRepo {
           materialId: e.materialId,
           labourId: e.labourId,
           machineryId: e.machineryId,
+          workRateId: e.workRateId,
           sortOrder: e.sortOrder,
           createdAt: t,
           updatedAt: t,
@@ -694,6 +698,7 @@ class DayRepo {
       'site_days',
       {
         'labour_paise': byKind[EntryKind.labour] ?? 0,
+        'contractor_paise': byKind[EntryKind.contractor] ?? 0,
         'material_paise': byKind[EntryKind.material] ?? 0,
         'machinery_paise': byKind[EntryKind.machinery] ?? 0,
         'fuel_paise': byKind[EntryKind.fuel] ?? 0,
@@ -782,9 +787,14 @@ class DayRepo {
       where += ' AND e.site_id = ?';
       args.add(siteId);
     }
+    // Bound, not interpolated. An int cannot carry SQL today, but the moment
+    // someone widens the parameter to accept a String — a page size read off a
+    // setting, say — an interpolated LIMIT becomes an injection point, and it
+    // would not look like one. A placeholder cannot become one.
+    if (limit != null) args.add(limit);
     final rows = await _d.rawQuery(
       'SELECT e.* FROM day_entries e JOIN sites s ON s.id = e.site_id WHERE $where '
-      'ORDER BY (e.amount_paise - e.paid_paise) DESC${limit != null ? ' LIMIT $limit' : ''}',
+      'ORDER BY (e.amount_paise - e.paid_paise) DESC${limit != null ? ' LIMIT ?' : ''}',
       args,
     );
     return rows.map(DayEntry.fromMap).toList();
@@ -798,8 +808,9 @@ class DayRepo {
       where += ' AND category = ?';
       args.add(category);
     }
+    args.add(limit);
     final rows = await _d.rawQuery(
-      'SELECT title, COUNT(*) c FROM day_entries WHERE $where GROUP BY title ORDER BY c DESC LIMIT $limit',
+      'SELECT title, COUNT(*) c FROM day_entries WHERE $where GROUP BY title ORDER BY c DESC LIMIT ?',
       args,
     );
     return rows.map((r) => asStr(r['title'])).toList();

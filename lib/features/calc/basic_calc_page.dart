@@ -111,14 +111,39 @@ class _BasicCalcPageState extends State<BasicCalcPage> {
 
   void _replace(int start, int end, String text, {required int caretAt}) {
     final next = _c.text.replaceRange(start, end, text);
+    final caret = caretAt.clamp(0, next.length);
     _c.value = TextEditingValue(
       text: next,
-      selection: TextSelection.collapsed(offset: caretAt.clamp(0, next.length)),
+      selection: TextSelection.collapsed(offset: caret),
     );
     _error = null;
     _justEvaluated = false;
     _focus.requestFocus();
     setState(() {});
+    _pinCaret(caret);
+  }
+
+  /// Puts the caret back after the framework has finished with the field.
+  ///
+  /// A single-line TextField on a desktop platform selects all of its text when
+  /// it gains focus — Flutter's EditableText does this deliberately, to match a
+  /// native `<input>`. Rebuilding the field re-runs that adjustment even though
+  /// focus never actually left, so the collapsed caret set just above was being
+  /// replaced by a full selection before the next frame. The next keypad press
+  /// then saw "everything is selected" and replaced the whole expression, which
+  /// is why tapping keys with a mouse only ever showed the last key pressed.
+  ///
+  /// Re-asserting the caret one frame later wins, because this runs after that
+  /// adjustment. The equality guard means a caret that is already right costs
+  /// nothing and cannot loop.
+  void _pinCaret(int caret) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final at = caret.clamp(0, _c.text.length);
+      final sel = _c.selection;
+      if (sel.baseOffset == at && sel.extentOffset == at) return;
+      _c.selection = TextSelection.collapsed(offset: at);
+    });
   }
 
   void _insert(String text, {int back = 0}) {
@@ -185,6 +210,7 @@ class _BasicCalcPageState extends State<BasicCalcPage> {
       _c.value = TextEditingValue(text: out, selection: TextSelection.collapsed(offset: out.length));
       _error = null;
       _justEvaluated = true;
+      _pinCaret(out.length);
       if (src.contains(RegExp(r'[-+*/^%×÷(]|[a-zπ]'))) _log(src, v);
     } on ExprError catch (e) {
       _error = e.message;
@@ -195,16 +221,24 @@ class _BasicCalcPageState extends State<BasicCalcPage> {
     _focus.requestFocus();
   }
 
+  /// Writes the sum to history. Deliberately fire-and-forget, and deliberately
+  /// swallowing: history is a convenience, so a write that fails must not turn
+  /// into an unhandled async error on top of a calculation the user can see is
+  /// correct.
   Future<void> _log(String expr, double value) async {
     final app = context.read<AppState>();
-    await app.calcRepo.log(CalcHistoryEntry(
-      id: newId(),
-      calcId: widget.def.id,
-      title: 'Calculator',
-      inputsJson: jsonEncode({'expr': expr}),
-      resultText: '$expr = ${_displayOf(value)}',
-      createdAt: nowMs(),
-    ));
+    try {
+      await app.calcRepo.log(CalcHistoryEntry(
+        id: newId(),
+        calcId: widget.def.id,
+        title: 'Calculator',
+        inputsJson: jsonEncode({'expr': expr}),
+        resultText: '$expr = ${_displayOf(value)}',
+        createdAt: nowMs(),
+      ));
+    } on Object catch (e) {
+      debugPrint('calc history write skipped: $e');
+    }
   }
 
   /// Grouped for reading (`12,34,567.5`). The lexer strips commas, so the result

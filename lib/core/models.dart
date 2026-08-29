@@ -24,9 +24,16 @@ class SiteStatus {
       };
 }
 
-/// The 8 buckets a day's money can fall into. `received` is money coming IN.
+/// The 9 buckets a day's money can fall into. `received` is money coming IN.
+///
+/// `contractor` is money handed to a thekedaar against an agreed rate. It is a
+/// bucket of its own rather than a flavour of `labour` because a builder needs to
+/// read the two apart — "₹2 Cr went to the contractor, ₹1 Cr went into the work
+/// itself" — and because it is the one figure that used to live only in the rates
+/// list, where it never reached the site's total.
 class EntryKind {
   static const labour = 'labour';
+  static const contractor = 'contractor';
   static const material = 'material';
   static const machinery = 'machinery';
   static const fuel = 'fuel';
@@ -36,11 +43,12 @@ class EntryKind {
   static const received = 'received';
 
   /// Expense buckets only, in display order.
-  static const expenses = [labour, material, machinery, fuel, transport, management, other];
+  static const expenses = [labour, contractor, material, machinery, fuel, transport, management, other];
   static const all = [...expenses, received];
 
   static String label(String k) => switch (k) {
         labour => 'Labour / Workers',
+        contractor => 'Contractor / Thekedaar',
         material => 'Material',
         machinery => 'Machinery',
         fuel => 'Fuel',
@@ -53,6 +61,7 @@ class EntryKind {
 
   static String shortLabel(String k) => switch (k) {
         labour => 'Labour',
+        contractor => 'Contractor',
         material => 'Material',
         machinery => 'Machinery',
         fuel => 'Fuel',
@@ -69,6 +78,10 @@ class EntryKind {
             'Mason', 'Helper', 'Carpenter', 'Bar Bender', 'Welder', 'Fitter', 'Electrician',
             'Plumber', 'Painter', 'Tile Mason', 'Plasterer', 'Driver', 'Watchman', 'Supervisor',
             'Female Helper', 'Contract Labour', 'Other',
+          ],
+        contractor => const [
+            'Advance', 'Running payment', 'Stage payment', 'Final settlement',
+            'Material advance', 'Extra work', 'Penalty deducted', 'Other',
           ],
         material => const [
             'Cement', 'Steel / TMT', 'Sand', 'Aggregate / Metal', 'Bricks', 'Blocks', 'RMC',
@@ -101,6 +114,7 @@ class EntryKind {
 
   static List<String> units(String k) => switch (k) {
         labour => const ['day', 'nos', 'shift', 'hr', 'sqft', 'sqm', 'lump'],
+        contractor => const ['lump', 'sqft', 'sqm', 'cft', 'cum', 'kg', 'nos', 'day'],
         material => const [
             'bag', 'kg', 'quintal', 'ton', 'nos', 'brass', 'cft', 'cum', 'sqft', 'sqm',
             'ltr', 'rft', 'rmt', 'bundle', 'roll', 'box', 'trip', 'lump',
@@ -590,6 +604,181 @@ class SiteTotals {
 }
 
 // ---------------------------------------------------------------------------
+// agreed work rates
+// ---------------------------------------------------------------------------
+
+/// The units a rate can be agreed in.
+///
+/// This is the whole Indian site vocabulary, not a tidy SI subset: a mason quotes
+/// per square foot, steel comes per kilo, sand arrives per brass and a crew is
+/// hired per day. Offering only metres would mean every user has to convert in
+/// their head before typing, which is exactly how wrong numbers get recorded.
+class RateUnit {
+  const RateUnit._();
+
+  static const all = <(String, String, String)>[
+    // (id, short label used after the ₹, long label for the picker)
+    ('sqft', 'sq ft', 'Square foot'),
+    ('sqm', 'sq m', 'Square metre'),
+    ('ft', 'ft', 'Running foot'),
+    ('m', 'm', 'Running metre'),
+    ('rft', 'r ft', 'Running foot (girth)'),
+    ('kg', 'kg', 'Kilogram'),
+    ('quintal', 'qtl', 'Quintal (100 kg)'),
+    ('ton', 'ton', 'Metric ton'),
+    ('cft', 'cu ft', 'Cubic foot'),
+    ('cum', 'cu m', 'Cubic metre'),
+    ('brass', 'brass', 'Brass (100 cu ft)'),
+    ('bag', 'bag', 'Bag'),
+    ('nos', 'nos', 'Number / piece'),
+    ('day', 'day', 'Per day'),
+    ('head', 'head', 'Per head per day'),
+    ('trip', 'trip', 'Trip / load'),
+    ('hour', 'hr', 'Per hour'),
+    ('litre', 'L', 'Litre'),
+    ('lumpsum', 'job', 'Lump sum for the whole job'),
+  ];
+
+  static const ids = ['sqft', 'sqm', 'ft', 'm', 'rft', 'kg', 'quintal', 'ton', 'cft',
+    'cum', 'brass', 'bag', 'nos', 'day', 'head', 'trip', 'hour', 'litre', 'lumpsum'];
+
+  static bool valid(String id) => ids.contains(id);
+
+  /// `sq ft` — what goes after the money on a card.
+  static String short(String id) {
+    for (final (i, s, _) in all) {
+      if (i == id) return s;
+    }
+    return id;
+  }
+
+  static String label(String id) {
+    for (final (i, _, l) in all) {
+      if (i == id) return l;
+    }
+    return id;
+  }
+}
+
+/// One rate agreed with one contractor.
+///
+/// [siteId] null means "this is what they charge us anywhere", which is how a
+/// regular crew's standing rate is recorded without duplicating it per site.
+class WorkRate {
+  final String id;
+  final String? siteId;
+  final String partyName;
+  final String work;
+  final int ratePaise;
+  final String unit;
+  final double qty;
+  final int days;
+  final String? phone;
+  final String? note;
+  final int? agreedOn;
+  final bool active;
+  final int sortOrder;
+  final int createdAt;
+  final int updatedAt;
+
+  const WorkRate({
+    required this.id,
+    this.siteId,
+    required this.partyName,
+    this.work = '',
+    this.ratePaise = 0,
+    this.unit = 'sqft',
+    this.qty = 0,
+    this.days = 0,
+    this.phone,
+    this.note,
+    this.agreedOn,
+    this.active = true,
+    this.sortOrder = 0,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory WorkRate.fromMap(Map<String, Object?> m) => WorkRate(
+        id: asStr(m['id']),
+        siteId: m['site_id'] as String?,
+        partyName: asStr(m['party_name']),
+        work: asStr(m['work']),
+        ratePaise: asInt(m['rate_paise']),
+        unit: asStr(m['unit'], 'sqft'),
+        qty: asDouble(m['qty']),
+        days: asInt(m['days']),
+        phone: m['phone'] as String?,
+        note: m['note'] as String?,
+        agreedOn: asIntOrNull(m['agreed_on']),
+        active: asBool(m['active']),
+        sortOrder: asInt(m['sort_order']),
+        createdAt: asInt(m['created_at']),
+        updatedAt: asInt(m['updated_at']),
+      );
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'site_id': siteId,
+        'party_name': partyName,
+        'work': work,
+        'rate_paise': ratePaise,
+        'unit': unit,
+        'qty': qty,
+        'days': days,
+        'phone': phone,
+        'note': note,
+        'agreed_on': agreedOn,
+        'active': active ? 1 : 0,
+        'sort_order': sortOrder,
+        'created_at': createdAt,
+        'updated_at': updatedAt,
+      };
+
+  WorkRate copyWith({
+    String? siteId,
+    bool clearSite = false,
+    String? partyName,
+    String? work,
+    int? ratePaise,
+    String? unit,
+    double? qty,
+    int? days,
+    String? phone,
+    String? note,
+    int? agreedOn,
+    bool? active,
+    int? sortOrder,
+    int? updatedAt,
+  }) =>
+      WorkRate(
+        id: id,
+        siteId: clearSite ? null : (siteId ?? this.siteId),
+        partyName: partyName ?? this.partyName,
+        work: work ?? this.work,
+        ratePaise: ratePaise ?? this.ratePaise,
+        unit: unit ?? this.unit,
+        qty: qty ?? this.qty,
+        days: days ?? this.days,
+        phone: phone ?? this.phone,
+        note: note ?? this.note,
+        agreedOn: agreedOn ?? this.agreedOn,
+        active: active ?? this.active,
+        sortOrder: sortOrder ?? this.sortOrder,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? nowMs(),
+      );
+
+  /// Rate × agreed quantity, when a quantity was given. Zero means "not agreed
+  /// yet", which is different from "agreed as zero" and is why it is not shown.
+  int get contractPaise => qty <= 0 ? 0 : (ratePaise * qty).round();
+
+  /// `sq ft` — the unit as it reads after the money. Formatting the money itself
+  /// belongs to the widget, which is why there is no `rateLabel` here.
+  String get unitShort => RateUnit.short(unit);
+}
+
+// ---------------------------------------------------------------------------
 // days + entries
 // ---------------------------------------------------------------------------
 
@@ -603,6 +792,7 @@ class SiteDay {
   final String? notes;
   final int workerCount;
   final int labourPaise;
+  final int contractorPaise;
   final int materialPaise;
   final int machineryPaise;
   final int fuelPaise;
@@ -626,6 +816,7 @@ class SiteDay {
     this.notes,
     this.workerCount = 0,
     this.labourPaise = 0,
+    this.contractorPaise = 0,
     this.materialPaise = 0,
     this.machineryPaise = 0,
     this.fuelPaise = 0,
@@ -650,6 +841,7 @@ class SiteDay {
         notes: m['notes'] as String?,
         workerCount: asInt(m['worker_count']),
         labourPaise: asInt(m['labour_paise']),
+        contractorPaise: asInt(m['contractor_paise']),
         materialPaise: asInt(m['material_paise']),
         machineryPaise: asInt(m['machinery_paise']),
         fuelPaise: asInt(m['fuel_paise']),
@@ -674,6 +866,7 @@ class SiteDay {
         'notes': notes,
         'worker_count': workerCount,
         'labour_paise': labourPaise,
+        'contractor_paise': contractorPaise,
         'material_paise': materialPaise,
         'machinery_paise': machineryPaise,
         'fuel_paise': fuelPaise,
@@ -690,6 +883,7 @@ class SiteDay {
 
   int kind(String k) => switch (k) {
         EntryKind.labour => labourPaise,
+        EntryKind.contractor => contractorPaise,
         EntryKind.material => materialPaise,
         EntryKind.machinery => machineryPaise,
         EntryKind.fuel => fuelPaise,
@@ -723,6 +917,7 @@ class SiteDay {
         notes: notes ?? this.notes,
         workerCount: workerCount,
         labourPaise: labourPaise,
+        contractorPaise: contractorPaise,
         materialPaise: materialPaise,
         machineryPaise: machineryPaise,
         fuelPaise: fuelPaise,
@@ -759,6 +954,13 @@ class DayEntry {
   final String? materialId;
   final String? labourId;
   final String? machineryId;
+
+  /// The agreed rate this row pays against, when it was created from one.
+  ///
+  /// Nullable because most rows are not tied to a rate. When it is set, the rate
+  /// card can show paid-versus-agreed without keeping a second running total that
+  /// could drift out of step with the ledger.
+  final String? workRateId;
   final int sortOrder;
   final int createdAt;
   final int updatedAt;
@@ -784,6 +986,7 @@ class DayEntry {
     this.materialId,
     this.labourId,
     this.machineryId,
+    this.workRateId,
     this.sortOrder = 0,
     required this.createdAt,
     required this.updatedAt,
@@ -810,6 +1013,7 @@ class DayEntry {
         materialId: m['material_id'] as String?,
         labourId: m['labour_id'] as String?,
         machineryId: m['machinery_id'] as String?,
+        workRateId: m['work_rate_id'] as String?,
         sortOrder: asInt(m['sort_order']),
         createdAt: asInt(m['created_at']),
         updatedAt: asInt(m['updated_at']),
@@ -836,6 +1040,7 @@ class DayEntry {
         'material_id': materialId,
         'labour_id': labourId,
         'machinery_id': machineryId,
+        'work_rate_id': workRateId,
         'sort_order': sortOrder,
         'created_at': createdAt,
         'updated_at': updatedAt,
@@ -875,6 +1080,7 @@ class DayEntry {
     String? materialId,
     String? labourId,
     String? machineryId,
+    String? workRateId,
     int? sortOrder,
   }) =>
       DayEntry(
@@ -898,6 +1104,7 @@ class DayEntry {
         materialId: materialId ?? this.materialId,
         labourId: labourId ?? this.labourId,
         machineryId: machineryId ?? this.machineryId,
+        workRateId: workRateId ?? this.workRateId,
         sortOrder: sortOrder ?? this.sortOrder,
         createdAt: createdAt,
         updatedAt: nowMs(),

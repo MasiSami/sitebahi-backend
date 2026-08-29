@@ -106,14 +106,18 @@ echo  [3/6] Analysing...
 call flutter analyze || goto :fail
 
 echo  [4/6] Running tests...
-call flutter test || goto :fail
+REM One file at a time: several suites open a real SQLite database and override
+REM the target platform, and running those in parallel makes them see each
+REM other's state.
+call flutter test --concurrency=1 || goto :fail
 
 echo  [5/6] Building per-ABI APKs ^(this takes a few minutes^)...
-call flutter build apk --release --split-per-abi || goto :fail
+call :read_secrets
+call flutter build apk --release --split-per-abi %DEFINES% || goto :fail
 echo        Building the universal APK...
-call flutter build apk --release || goto :fail
+call flutter build apk --release %DEFINES% || goto :fail
 echo        Building the app bundle...
-call flutter build appbundle --release || goto :fail
+call flutter build appbundle --release %DEFINES% || goto :fail
 
 REM ---- Collect the artefacts under one obvious name ------------------------
 echo  [6/6] Collecting artefacts...
@@ -160,4 +164,43 @@ exit /b 1
 :done
 endlocal
 pause
+exit /b 0
+
+REM ===========================================================================
+REM Turn secrets.properties into --dart-define arguments.
+REM
+REM Kept identical to the block in build_windows.bat on purpose. The activation
+REM secret has to match across platforms: a buyer who pays on a phone and
+REM installs on a PC uses one code on both, so two secrets would look like a
+REM broken app rather than a build mistake.
+REM
+REM A missing file is not an error - a fresh clone still builds, using the
+REM compiled-in defaults, and says so. An empty value is skipped, because an
+REM empty --dart-define does not fall back to the default: it overrides it with
+REM "", which would sign every activation code with nothing at all.
+REM
+REM eol=# keeps that file's comments out of the values; tokens=1,* delims== means
+REM a secret containing "=" survives intact.
+REM ===========================================================================
+:read_secrets
+set "DEFINES="
+set "SECFILE=%CD%\secrets.properties"
+if not exist "%SECFILE%" (
+    echo  [!] No secrets.properties - building with the public default activation
+    echo      secret. Fine for a test build; for anything you hand to a buyer, see
+    echo      the comments in that file.
+    exit /b 0
+)
+for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%SECFILE%") do call :add_define "%%a" "%%b"
+echo        secrets.properties applied.
+exit /b 0
+
+:add_define
+set "K=%~1"
+set "V=%~2"
+if "%V%"=="" exit /b 0
+if /i "%K%"=="activation_secret" set "DEFINES=!DEFINES! --dart-define=SITEBAHI_ACTIVATION_SECRET=%V%"
+if /i "%K%"=="upi_vpa"           set "DEFINES=!DEFINES! --dart-define=SITEBAHI_UPI_VPA=%V%"
+if /i "%K%"=="upi_name"          set "DEFINES=!DEFINES! --dart-define=SITEBAHI_UPI_NAME=%V%"
+if /i "%K%"=="pay_url"           set "DEFINES=!DEFINES! --dart-define=SITEBAHI_PAY_URL=%V%"
 exit /b 0

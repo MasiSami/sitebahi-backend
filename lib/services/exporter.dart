@@ -19,6 +19,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/config.dart';
 import '../core/db.dart';
+import '../core/errors.dart';
 import 'pdf_writer.dart';
 import 'report_doc.dart';
 import 'xlsx_writer.dart';
@@ -60,7 +61,7 @@ class Exporter {
       await file.writeAsBytes(bytes, flush: true);
       return ExportResult(true, '${_size(bytes.length)} written', file);
     } on Object catch (e) {
-      return ExportResult(false, 'Export failed: $e');
+      return ExportResult(false, friendlyError(e, 'Export failed'));
     }
   }
 
@@ -84,7 +85,8 @@ class Exporter {
         );
         return ExportResult(true, 'Shared.', file);
       } on Object catch (e) {
-        return ExportResult(true, 'Saved to ${file.path} (share sheet failed: $e)', file);
+        return ExportResult(
+            true, friendlyError(e, 'Saved to ${file.path}, but the share sheet did not open'), file);
       }
     }
 
@@ -101,7 +103,8 @@ class Exporter {
       await file.copy(where.path);
       return ExportResult(true, 'Saved to ${where.path}', file);
     } on Object catch (e) {
-      return ExportResult(true, 'Saved to ${file.path} (no save dialog: $e)', file);
+      return ExportResult(
+          true, friendlyError(e, 'Saved to ${file.path}, but no save dialog opened'), file);
     }
   }
 
@@ -124,7 +127,8 @@ class Exporter {
         );
         return ExportResult(true, 'PDF and Excel shared.', pdf.file);
       } on Object catch (e) {
-        return ExportResult(true, 'Both files are in the exports folder (share failed: $e)', pdf.file);
+        return ExportResult(true,
+            friendlyError(e, 'Both files are in the exports folder, but sharing did not open'), pdf.file);
       }
     }
     return ExportResult(true, 'PDF and Excel saved to ${pdf.file!.parent.path}', pdf.file);

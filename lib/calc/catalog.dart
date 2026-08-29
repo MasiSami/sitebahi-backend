@@ -14,6 +14,7 @@ import 'defs_concrete.dart';
 import 'defs_finance.dart';
 import 'defs_geometry.dart';
 import 'defs_masonry.dart';
+import 'defs_metal.dart';
 import 'defs_site.dart';
 import 'defs_steel.dart';
 import 'defs_structural.dart';
@@ -129,6 +130,7 @@ class CalcGroup {
   static const geometry = 'Area & Volume';
   static const concrete = 'Concrete & Mortar';
   static const steel = 'Steel & Reinforcement';
+  static const metal = 'Metal Weight';
   static const masonry = 'Masonry & Finishing';
   static const site = 'Site, Labour & Machinery';
   static const structural = 'Structural / High-Level';
@@ -141,6 +143,7 @@ class CalcGroup {
     geometry,
     concrete,
     steel,
+    metal,
     masonry,
     site,
     structural,
@@ -278,6 +281,7 @@ class CalcCatalog {
     ...calcDefsGeometry,
     ...calcDefsConcrete,
     ...calcDefsSteel,
+    ...calcDefsMetal,
     ...calcDefsMasonry,
     ...calcDefsSite,
     ...calcDefsStructural,

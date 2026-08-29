@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/brand.dart';
 import '../core/config.dart';
 import '../core/theme.dart';
 import '../features/calc/calculators_page.dart';
@@ -112,7 +113,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             Expanded(
               child: Column(
                 children: [
-                  _DesktopBar(title: _tabs[_index].title, unread: app.unreadAlerts),
+                  _DesktopBar(title: _tabs[_index].title),
                   const Divider(height: 1),
                   Expanded(child: body),
                 ],
@@ -226,23 +227,14 @@ class _SideRail extends StatelessWidget {
             child: Row(
               mainAxisAlignment: wide ? MainAxisAlignment.start : MainAxisAlignment.center,
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(color: AppColor.primary, borderRadius: BorderRadius.circular(9)),
-                  child: const Center(
-                    child: Text('SB',
-                        style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
-                  ),
-                ),
+                const SbAppIcon(size: 34),
                 if (wide) ...[
                   Gap.m,
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(AppConfig.appName,
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(letterSpacing: .5)),
+                        const SbWordmark(size: 17),
                         Text('v${AppConfig.appVersion}', style: Theme.of(context).textTheme.labelSmall),
                       ],
                     ),
@@ -383,10 +375,15 @@ class _Badge extends StatelessWidget {
       );
 }
 
+/// The bar above the content on wide layouts: where you are, what plan you are
+/// on, and the upgrade button.
+///
+/// Reports and Alerts live in the rail and nowhere else. They used to be here as
+/// well, and the sites page drew its own copy on top of that, so a desktop
+/// window showed the same two buttons three times.
 class _DesktopBar extends StatelessWidget {
   final String title;
-  final int unread;
-  const _DesktopBar({required this.title, required this.unread});
+  const _DesktopBar({required this.title});
 
   @override
   Widget build(BuildContext context) {
@@ -406,23 +403,6 @@ class _DesktopBar extends StatelessWidget {
               icon: const Icon(Icons.workspace_premium_outlined, size: 17),
               label: const Text('Go Pro'),
             ),
-          Gap.s,
-          IconButton(
-            tooltip: 'Reports',
-            onPressed: () => Navigator.pushNamed(context, Routes.reports),
-            icon: const Icon(Icons.summarize_outlined),
-          ),
-          IconButton(
-            tooltip: unread == 0 ? 'Alerts' : '$unread unread alerts',
-            onPressed: () => Navigator.pushNamed(context, Routes.alerts),
-            icon: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                const Icon(Icons.notifications_none_rounded),
-                if (unread > 0) Positioned(right: -4, top: -4, child: _Badge(unread)),
-              ],
-            ),
-          ),
         ],
       ),
     );

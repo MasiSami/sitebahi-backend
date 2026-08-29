@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import '../core/config.dart';
 import '../core/db.dart';
+import '../core/errors.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../data/account_repo.dart';
@@ -33,6 +34,8 @@ class AppState extends ChangeNotifier {
   final daysRepo = const DayRepo();
   final alertsRepo = const AlertRepo();
   final calcRepo = const CalcRepo();
+  final ratesRepo = const WorkRateRepo();
+  final docsRepo = const DocumentRepo();
 
   // ---- boot ---------------------------------------------------------------
   BootStage stage = BootStage.cold;
@@ -65,6 +68,15 @@ class AppState extends ChangeNotifier {
   String statusFilter = 'all';
   SiteTotals grandTotal = const SiteTotals();
   bool sitesLoading = false;
+
+  /// How many days the home spend chart covers.
+  static const int spendWindowDays = 14;
+
+  /// Daily spend across every site for the last [spendWindowDays] days, oldest
+  /// first, with days that had no spend left out. Cached alongside the rollups
+  /// because the chart sits above the site grid — querying it on every rebuild
+  /// would put a database round trip in the scroll path.
+  List<({int date, int paise})> spendSeries = const [];
 
   /// Live (non-deleted) site count, used for the free-plan gate.
   int get liveSiteCount => _sites.length;
@@ -106,6 +118,36 @@ class AppState extends ChangeNotifier {
   // ---- alerts -------------------------------------------------------------
   int unreadAlerts = 0;
 
+  // ---- agreed work rates --------------------------------------------------
+  /// Cached because the home screen shows them above the site grid: querying on
+  /// every rebuild would put a database round trip in the scroll path.
+  List<WorkRate> _rates = const [];
+
+  List<WorkRate> get rates => _rates;
+
+  /// `rateId -> siteId -> paise actually paid`, refreshed with the rates.
+  Map<String, Map<String, int>> _paidByRate = const {};
+
+  /// The rates that apply to one site: its own, plus the standing ones.
+  List<WorkRate> ratesFor(String siteId) =>
+      _rates.where((r) => r.siteId == null || r.siteId == siteId).toList();
+
+  /// Money already handed over against [rateId].
+  ///
+  /// [siteId] narrows it to one site, which is what a rate card inside a site
+  /// shows — a standing rate used on three sites would otherwise read as if all
+  /// three sites had paid the same money.
+  int paidForRate(String rateId, {String? siteId}) {
+    final m = _paidByRate[rateId];
+    if (m == null) return 0;
+    if (siteId == null) return m.values.fold<int>(0, (a, b) => a + b);
+    return m[siteId] ?? 0;
+  }
+
+  /// Total paid against every rate that applies to one site.
+  int paidToContractors(String siteId) =>
+      ratesFor(siteId).fold<int>(0, (sum, r) => sum + paidForRate(r.id, siteId: siteId));
+
   // =========================================================================
   // boot
   // =========================================================================
@@ -121,11 +163,15 @@ class AppState extends ChangeNotifier {
       await _loadIdentity();
       if (signedIn) {
         await refreshSites();
+        await refreshRates();
         await refreshAlerts();
       }
       stage = BootStage.ready;
     } catch (e) {
-      bootError = e.toString();
+      // A sentence, not the SQLite text. This one lands on the boot screen —
+      // where the app has no other content and nothing else to look at — so
+      // "database or disk is full" needs to arrive as "free some space".
+      bootError = friendlyError(e, 'SITEBAHI could not open its data file');
       stage = BootStage.failed;
     }
     notifyListeners();
@@ -210,6 +256,7 @@ class AppState extends ChangeNotifier {
   Future<void> _afterSignIn() async {
     await _loadIdentity();
     await refreshSites();
+    await refreshRates();
     await refreshAlerts();
     notifyListeners();
   }
@@ -250,7 +297,10 @@ class AppState extends ChangeNotifier {
     entitlements = const Entitlements.free();
     _sites = const [];
     _totals = const {};
+    _rates = const [];
+    _paidByRate = const {};
     grandTotal = const SiteTotals();
+    spendSeries = const [];
     unreadAlerts = 0;
     query = '';
     notifyListeners();
@@ -320,8 +370,10 @@ class AppState extends ChangeNotifier {
     }
     final list = await sitesRepo.list();
     final totals = await sitesRepo.totalsBySite();
+    final trend = await sitesRepo.expenseTrend(days: spendWindowDays);
     _sites = list;
     _totals = totals;
+    spendSeries = trend;
     var g = const SiteTotals();
     for (final s in list) {
       g = g + (totals[s.id] ?? const SiteTotals());
@@ -371,11 +423,13 @@ class AppState extends ChangeNotifier {
   Future<void> deleteSite(String id) async {
     await sitesRepo.delete(id);
     await refreshSites(silent: true);
+    await refreshRates();
   }
 
   Future<void> restoreSite(String id) async {
     await sitesRepo.restore(id);
     await refreshSites(silent: true);
+    await refreshRates();
   }
 
   /// Called by day/entry editors after any write. Refreshes the rollups the
@@ -383,6 +437,127 @@ class AppState extends ChangeNotifier {
   Future<void> siteChanged(String siteId) async {
     await sitesRepo.refreshProgress(siteId);
     await refreshSites(silent: true);
+  }
+
+  // =========================================================================
+  // agreed work rates
+  // =========================================================================
+
+  Future<void> refreshRates() async {
+    if (!signedIn) return;
+    final all = await ratesRepo.list();
+    // A rate pinned to a site that has been deleted is hidden rather than
+    // removed: sites are soft-deleted, so restoring the site brings its agreed
+    // rates back with it instead of leaving the user to retype them.
+    final live = _sites.map((s) => s.id).toSet();
+    _rates = all.where((r) => r.siteId == null || live.contains(r.siteId)).toList();
+    _paidByRate = await ratesRepo.paidByRate();
+    notifyListeners();
+  }
+
+  /// Saves a rate and refreshes the cache. Validation lives here rather than in
+  /// the form so a rate written from anywhere gets the same checks.
+  Future<({WorkRate? rate, String? error})> saveRate(WorkRate draft) async {
+    if (draft.partyName.trim().isEmpty) {
+      return (rate: null, error: 'Enter the contractor or party name.');
+    }
+    if (draft.partyName.trim().length > 80) {
+      return (rate: null, error: 'That name is too long.');
+    }
+    if (!RateUnit.valid(draft.unit)) {
+      return (rate: null, error: 'Pick a unit for the rate.');
+    }
+    if (draft.ratePaise <= 0) {
+      return (rate: null, error: 'Enter the agreed rate.');
+    }
+    if (draft.ratePaise > 99999999999) {
+      return (rate: null, error: 'That rate is out of range.');
+    }
+    if (draft.qty < 0 || draft.qty > 99999999) {
+      return (rate: null, error: 'Check the quantity.');
+    }
+    if (draft.days < 0 || draft.days > 36500) {
+      return (rate: null, error: 'Check the number of days.');
+    }
+    final saved = await ratesRepo.save(draft.copyWith(partyName: draft.partyName.trim()));
+    await refreshRates();
+    return (rate: saved, error: null);
+  }
+
+  Future<void> deleteRate(String id) async {
+    await ratesRepo.softDelete(id);
+    await refreshRates();
+  }
+
+  Future<void> setRateActive(String id, bool active) async {
+    await ratesRepo.setActive(id, active);
+    await refreshRates();
+  }
+
+  /// Records money handed to a contractor against an agreed rate.
+  ///
+  /// This is what turns a rate from a note into money. The payment is written as
+  /// an ordinary `contractor` day entry, so the day rollup, the site total, the
+  /// dashboard and every report pick it up through the same path as labour or
+  /// cement — there is deliberately no separate contractor total that could
+  /// disagree with the ledger.
+  ///
+  /// `paidPaise` is set equal to the amount because this row records money that
+  /// has already left; leaving it at zero would show the payment again under
+  /// "recorded but not paid out".
+  Future<({String? error, DayEntry? entry, int dayNumber})> payAgainstRate({
+    required WorkRate rate,
+    required String siteId,
+    required int amountPaise,
+    required int dateKey,
+    String? category,
+    String? remark,
+  }) async {
+    if (siteId.isEmpty) {
+      return (error: 'Open the site first — a payment has to belong to one.', entry: null, dayNumber: 0);
+    }
+    if (amountPaise <= 0) {
+      return (error: 'Enter the amount paid.', entry: null, dayNumber: 0);
+    }
+    if (amountPaise > 99999999999999) {
+      return (error: 'That amount is out of range.', entry: null, dayNumber: 0);
+    }
+    if ((remark ?? '').length > 500) {
+      return (error: 'That note is too long.', entry: null, dayNumber: 0);
+    }
+    // A payment lands on the day it was made, creating that day if the site has
+    // no record for it yet — otherwise back-dating a payment would be impossible
+    // on any day the user had not already opened.
+    final day = await daysRepo.addDay(siteId, dateKey: dateKey);
+    if (day.locked) {
+      return (
+        error: 'Day ${day.dayNumber} is locked. Unlock it to record this payment.',
+        entry: null,
+        dayNumber: day.dayNumber,
+      );
+    }
+    final entry = await daysRepo.addEntry(DayEntry(
+      id: '',
+      siteDayId: day.id,
+      siteId: siteId,
+      date: day.date,
+      kind: EntryKind.contractor,
+      category: (category ?? '').trim().isEmpty ? 'Running payment' : category!.trim(),
+      title: rate.work.isEmpty ? rate.partyName : '${rate.partyName} — ${rate.work}',
+      qty: 1,
+      unit: 'lump',
+      ratePaise: amountPaise,
+      amountPaise: amountPaise,
+      paidPaise: amountPaise,
+      vendor: rate.partyName,
+      remark: (remark ?? '').trim().isEmpty ? null : remark!.trim(),
+      workRateId: rate.id,
+      createdAt: 0,
+      updatedAt: 0,
+    ));
+    await siteChanged(siteId);
+    await refreshRates();
+    return (error: null, entry: entry, dayNumber: day.dayNumber);
   }
 
   // =========================================================================

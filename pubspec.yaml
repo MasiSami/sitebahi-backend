@@ -37,6 +37,13 @@ dependencies:
   # ---- attachments ----
   image_picker: ^1.1.2
   file_selector: ^1.0.3
+  # In-app camera for Windows. Only the Windows implementation is pulled in, and
+  # it is driven through the platform interface directly: on a phone the stock
+  # camera app (via image_picker) takes a better photo than anything in-app, and
+  # adding the full `camera` package would put CameraX and a CAMERA permission
+  # into the Android build for nothing.
+  camera_windows: ^0.2.6
+  camera_platform_interface: ^2.13.1
 
 dev_dependencies:
   flutter_test:

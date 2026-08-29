@@ -12,6 +12,7 @@ import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
 import '../../ui/widgets.dart';
+import 'home_charts.dart';
 import 'site_form.dart';
 
 class SitesPage extends StatelessWidget {
@@ -177,30 +178,47 @@ class _Header extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (!app.isPro)
-                    OutlinedButton.icon(
-                      onPressed: () => Navigator.pushNamed(context, Routes.plans),
-                      icon: const Icon(Icons.workspace_premium_outlined, size: 17),
-                      label: const Text('Go Pro'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColor.primary,
-                        side: const BorderSide(color: AppColor.primary),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                  // On a wide window the shell already draws Go Pro in the bar
+                  // above and Alerts in the rail beside this page, so drawing
+                  // them here too showed the same two buttons twice.
+                  if (!wide) ...[
+                    if (!app.isPro)
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.pushNamed(context, Routes.plans),
+                        icon: const Icon(Icons.workspace_premium_outlined, size: 17),
+                        label: const Text('Go Pro'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColor.primary,
+                          side: const BorderSide(color: AppColor.primary),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                      ),
+                    IconButton(
+                      onPressed: () => Navigator.pushNamed(context, Routes.alerts),
+                      tooltip: 'Alerts',
+                      icon: Badge(
+                        isLabelVisible: app.unreadAlerts > 0,
+                        label: Text('${app.unreadAlerts}'),
+                        child: const Icon(Icons.notifications_none_rounded),
                       ),
                     ),
-                  IconButton(
-                    onPressed: () => Navigator.pushNamed(context, Routes.alerts),
-                    tooltip: 'Alerts',
-                    icon: Badge(
-                      isLabelVisible: app.unreadAlerts > 0,
-                      label: Text('${app.unreadAlerts}'),
-                      child: const Icon(Icons.notifications_none_rounded),
-                    ),
-                  ),
+                  ],
                 ],
               ),
               Gap.m,
               _TotalsStrip(totals: t, siteCount: app.liveSiteCount, activeCount: app.activeSiteCount),
+              // The charts are worth nothing before there is a single site, and
+              // an empty gauge above an empty-state message reads as a bug.
+              if (app.allSites.isNotEmpty) ...[
+                Gap.m,
+                HomeCharts(
+                  sites: app.allSites,
+                  totals: t,
+                  activeCount: app.activeSiteCount,
+                  series: app.spendSeries,
+                  days: AppState.spendWindowDays,
+                ),
+              ],
             ],
           ),
         ),
@@ -250,13 +268,24 @@ class _TotalsStrip extends StatelessWidget {
           if (box.maxWidth < 420) {
             return Column(
               children: [
-                Row(children: [Expanded(child: tiles[0]), Expanded(child: tiles[1])]),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [Expanded(child: tiles[0]), Expanded(child: tiles[1])],
+                ),
                 const Divider(height: 20),
-                Row(children: [Expanded(child: tiles[2]), Expanded(child: tiles[3])]),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [Expanded(child: tiles[2]), Expanded(child: tiles[3])],
+                ),
               ],
             );
           }
-          return Row(children: [for (final t in tiles) Expanded(child: t)]);
+          // Start-aligned, not centred: the Sites tile carries a second line, and
+          // centring it lifted its label a whole line above the other three.
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [for (final t in tiles) Expanded(child: t)],
+          );
         },
       ),
     );

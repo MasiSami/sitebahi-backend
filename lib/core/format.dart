@@ -97,6 +97,17 @@ class Fmt {
 
   static String pct(num v) => '${qty(v, max: 1)}%';
 
+  /// One or two letters for an avatar circle. "Rafiq bhai" -> "RB", "Rafiq" -> "R".
+  ///
+  /// A circle is 40 px wide, so it can hold two letters and nothing more; passing
+  /// a whole name spills out of it.
+  static String initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
+  }
+
   // ---- dates (epoch millis) ----
   static final _d = DateFormat('dd MMM yyyy');
   static final _dShort = DateFormat('dd MMM');

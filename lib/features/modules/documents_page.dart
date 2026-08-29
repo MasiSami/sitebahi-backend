@@ -22,6 +22,8 @@ import '../../core/theme.dart';
 import '../../data/master_repo.dart';
 import '../../services/attachments.dart';
 import '../../services/exporter.dart';
+import '../../ui/photo_source.dart';
+import '../../ui/photo_viewer.dart';
 import '../../ui/widgets.dart';
 
 class DocumentsPage extends StatefulWidget {
@@ -68,37 +70,14 @@ class _DocumentsPageState extends State<DocumentsPage> {
   // ---- adding -------------------------------------------------------------
 
   Future<void> _add() async {
-    final choice = await showActionSheet<String>(
-      context,
-      title: 'Add an attachment',
-      actions: [
-        if (Attachments.cameraAvailable)
-          const SheetAction(
-            icon: Icons.photo_camera_outlined,
-            label: 'Take a photo',
-            note: 'Straight from the camera',
-            value: 'camera',
-          ),
-        const SheetAction(
-          icon: Icons.photo_library_outlined,
-          label: 'Pick photos',
-          note: 'One or several from the gallery',
-          value: 'gallery',
-        ),
-        const SheetAction(
-          icon: Icons.attach_file_rounded,
-          label: 'Pick a file',
-          note: 'A bill, a drawing, a PDF',
-          value: 'file',
-        ),
-      ],
-    );
-    if (choice == null || !mounted) return;
+    final source = await askPhotoSource(context, title: 'Add an attachment', includeFiles: true);
+    if (source == null || !mounted) return;
 
     // A file is filed as something before it is picked, so the type is known at
-    // the moment the row is written and no row ever has to be rewritten.
+    // the moment the row is written and no row ever has to be rewritten. Photos
+    // are photos; only the "any file" route has to be asked about.
     var type = DocType.photo;
-    if (choice == 'file') {
+    if (source == PhotoSource.files) {
       final picked = await _askType();
       if (picked == null || !mounted) return;
       type = picked;
@@ -106,17 +85,13 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
     setState(() => _busy = true);
     try {
-      final added = <DocumentFile>[];
-      switch (choice) {
-        case 'camera':
-          final one = await Attachments.takePhoto(
-              siteId: widget.siteId, siteDayId: widget.dayId, fromCamera: true, type: type);
-          if (one != null) added.add(one);
-        case 'gallery':
-          added.addAll(await Attachments.pickPhotos(siteId: widget.siteId, siteDayId: widget.dayId, type: type));
-        default:
-          added.addAll(await Attachments.pickFiles(siteId: widget.siteId, siteDayId: widget.dayId, type: type));
-      }
+      final added = await runPhotoSource(
+        context,
+        source,
+        siteId: widget.siteId,
+        siteDayId: widget.dayId,
+        type: type,
+      );
       if (!mounted) return;
       setState(() => _busy = false);
       if (added.isEmpty) return;
@@ -124,10 +99,13 @@ class _DocumentsPageState extends State<DocumentsPage> {
       if (mounted) {
         showSnack(context, added.length == 1 ? '1 attachment added.' : '${added.length} attachments added.');
       }
-    } catch (e) {
+    } on Object catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
-      showSnack(context, 'Could not add that. $e', error: true);
+      // The exception text can name a full filesystem path, so it goes to the log
+      // and the user gets the two things worth checking.
+      showSnack(context, 'Could not add that. Check storage permission and free space.', error: true);
+      debugPrint('attachment add failed: $e');
     }
   }
 
@@ -164,7 +142,17 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
     switch (choice) {
       case 'view':
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _Viewer(file: f)));
+        // The shared viewer, given the whole visible list so the user can swipe
+        // through a day's shots instead of backing out between each one.
+        final images = _files.where((x) => Attachments.looksLikeImage(x.filePath)).toList();
+        final start = images.indexWhere((x) => x.id == f.id);
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => PhotoViewer(
+            photos: images.isEmpty ? [f] : images,
+            initialIndex: start < 0 ? 0 : start,
+          ),
+        ));
+        if (mounted) await _load();
       case 'share':
         final r = await Exporter.send(File(f.filePath), subject: f.title);
         if (mounted) showSnack(context, r.message, error: !r.ok);
@@ -467,41 +455,6 @@ class _PaperRow extends StatelessWidget {
       ),
     );
   }
-}
-
-// ---------------------------------------------------------------------------
-// full screen image
-// ---------------------------------------------------------------------------
-
-class _Viewer extends StatelessWidget {
-  final DocumentFile file;
-  const _Viewer({required this.file});
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          title: Text(
-            file.title.isEmpty ? DocType.label(file.type) : file.title,
-            style: const TextStyle(fontSize: 15),
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'Share or save a copy',
-              onPressed: () => Exporter.send(File(file.filePath), subject: file.title),
-              icon: const Icon(Icons.ios_share_rounded),
-            ),
-          ],
-        ),
-        // Pinch to zoom on a phone, scroll-wheel zoom with a mouse.
-        body: InteractiveViewer(
-          minScale: 1,
-          maxScale: 6,
-          child: Center(child: Image.file(File(file.filePath))),
-        ),
-      );
 }
 
 // ---------------------------------------------------------------------------

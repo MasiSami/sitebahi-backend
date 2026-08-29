@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Behind the launch splash and behind the adaptive launcher icon. Kept in
+         step with AppColor.primaryTint / AppColor.primary in lib/core/theme.dart. -->
+    <color name="splash_background">#FFFFF4EC</color>
+    <color name="ic_launcher_background">#FFF97316</color>
+</resources>

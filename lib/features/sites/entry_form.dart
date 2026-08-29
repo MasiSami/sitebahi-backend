@@ -296,6 +296,10 @@ class _DayEntryFormState extends State<DayEntryForm> {
       materialId: _isMaterial ? _materialId : null,
       labourId: _isLabour ? _labourId : null,
       machineryId: _tagsMachine ? _machineryId : null,
+      // An edit keeps the agreed rate it was paid against, so the rate card and
+      // the ledger keep showing the same number — unless the row was moved to
+      // another head, where a contractor link would mean nothing.
+      workRateId: _kind == EntryKind.contractor ? base?.workRateId : null,
       sortOrder: base?.sortOrder ?? 0,
       createdAt: base?.createdAt ?? now,
       updatedAt: now,
@@ -375,6 +379,7 @@ class _DayEntryFormState extends State<DayEntryForm> {
             hint: switch (_kind) {
               EntryKind.material => 'Cement OPC 53 grade',
               EntryKind.labour => 'Slab shuttering crew',
+              EntryKind.contractor => 'Rafiq bhai — plaster',
               EntryKind.machinery => 'JCB 3DX',
               EntryKind.received => 'Cheque no. 004312',
               _ => 'What was this for',

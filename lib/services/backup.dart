@@ -17,6 +17,7 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 import '../core/db.dart';
+import '../core/errors.dart';
 
 class BackupResult {
   final bool ok;
@@ -48,7 +49,7 @@ class Backup {
       if (size == 0) return const BackupResult(false, 'The backup came out empty. Nothing was written.');
       return BackupResult(true, '${_kb(size)} saved to ${out.path}', out);
     } on Object catch (e) {
-      return BackupResult(false, 'Backup failed: $e');
+      return BackupResult(false, friendlyError(e, 'Backup failed'));
     }
   }
 
@@ -74,7 +75,8 @@ class Backup {
       await file.copy(where.path);
       return BackupResult(true, 'Backup saved to ${where.path}', file);
     } on Object catch (e) {
-      return BackupResult(true, 'Backup is at ${file.path} (could not open a save dialog: $e)', file);
+      return BackupResult(
+          true, friendlyError(e, 'Backup is at ${file.path}, but no save dialog opened'), file);
     }
   }
 
@@ -110,6 +112,11 @@ class Backup {
   /// reopened after, so the caller must refresh app state (`AppState.boot`).
   static Future<BackupResult> restore(File source) async {
     if (!source.existsSync()) return const BackupResult(false, 'That file no longer exists.');
+    // Declared out here so a failure can tell the user where their old data went.
+    // Everything below this line runs after the live database has been deleted,
+    // so "restore failed" without naming the rollback file would read as "your
+    // data is gone" — which is the one thing it must never say by accident.
+    File? rollback;
     try {
       final live = AppDb.instance.db.path;
 
@@ -122,7 +129,7 @@ class Backup {
 
       // Keep the outgoing database so a bad restore is not the end of the story.
       final dir = await AppDb.instance.filesDir('backups');
-      final rollback = File(p.join(dir.path, 'before-restore-${_stamp()}.db'));
+      rollback = File(p.join(dir.path, 'before-restore-${_stamp()}.db'));
       final safe = rollback.path.replaceAll("'", "''");
       await AppDb.instance.db.execute("VACUUM INTO '$safe'");
 
@@ -142,7 +149,10 @@ class Backup {
           await AppDb.instance.open();
         } on Object {/* reported below */}
       }
-      return BackupResult(false, 'Restore failed: $e');
+      final saved = rollback != null && rollback.existsSync()
+          ? ' Your data before this attempt is at ${rollback.path} — restore that file.'
+          : '';
+      return BackupResult(false, '${friendlyError(e, 'Restore failed')}$saved', rollback);
     }
   }
 

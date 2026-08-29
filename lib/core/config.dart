@@ -1,9 +1,11 @@
 /// SITEBAHI configuration — everything you might want to change lives here.
 ///
-/// Values that must not be hard-coded into a shipped binary (your UPI id,
-/// Razorpay keys) default to empty and are read from the `settings` table at
-/// runtime, so you can set them from Settings ▸ Payment Setup without a rebuild.
-/// A `--dart-define` supplies the fallback for CI builds.
+/// Anything to do with collecting subscription money is *publisher* config, not
+/// user config: it is fixed at build time and there is deliberately no screen
+/// that can change it. If a person who installed the app could edit the UPI id,
+/// they could point it at their own account, pay themselves ₹1, submit that
+/// reference and be granted Pro. A `--dart-define` supplies the value for CI
+/// builds so no real handle has to sit in git history.
 library;
 
 class AppConfig {
@@ -12,7 +14,6 @@ class AppConfig {
   static const appName = 'SITEBAHI';
   static const appTagline = 'Know Every Site. Control Every Rupee.';
   static const appVersion = '1.0.0';
-  static const supportEmail = 'support@sitebahi.app';
 
   // ---- pricing -------------------------------------------------------------
   /// ₹3,999 per month, stored in paise.
@@ -31,7 +32,7 @@ class AppConfig {
   /// Multi-month discount (kept simple and honest: no fake MRP).
   static int grossPaiseFor(int months) => proMonthlyPaise * months;
 
-  // ---- payment defaults (override in Settings ▸ Payment setup) ------------
+  // ---- payment destination (build-time only, never a user setting) ---------
   //
   // Subscription money lands in this UPI account. The payer's app shows the
   // name the *bank* has on the account — no app can change that — and for this
@@ -39,12 +40,27 @@ class AppConfig {
   //
   // A build can point somewhere else without touching this file:
   //   flutter build apk --release --dart-define=SITEBAHI_UPI_VPA=other@bank
-  // and whatever is saved in Settings ▸ Payment setup beats both.
+  // Nothing at runtime can override it. See the note on this class.
   static const defaultUpiVpa =
       String.fromEnvironment('SITEBAHI_UPI_VPA', defaultValue: 'samimasi5088@okaxis');
   static const defaultUpiPayeeName =
       String.fromEnvironment('SITEBAHI_UPI_NAME', defaultValue: 'Saami Masi');
   static const defaultRazorpayKeyId = String.fromEnvironment('SITEBAHI_RZP_KEY_ID');
+
+  /// A hosted payment page — a Razorpay Payment Page, a Cashfree or PayU payment
+  /// link, anything with a public URL that collects a card.
+  ///
+  /// This is how Card and Net banking become possible at all. UPI hand-off is a
+  /// mobile-only trick (there is no UPI app on Windows to hand off to) and an
+  /// in-app card form needs a gateway SDK plus a server to verify the signature.
+  /// A hosted page needs neither: the app opens a browser, the gateway takes the
+  /// card, and the payer comes back with a reference. It therefore works
+  /// identically on Android, iOS and Windows.
+  ///
+  /// Leave it empty and checkout offers UPI only, which is honest — nothing
+  /// pretends to accept a card when no gateway exists to take one.
+  ///   flutter build apk --release --dart-define=SITEBAHI_PAY_URL=https://rzp.io/l/xxxx
+  static const defaultPayPageUrl = String.fromEnvironment('SITEBAHI_PAY_URL');
 
   // ---- behaviour knobs ----------------------------------------------------
   /// A day's expense above (site average × this) raises an abnormal-expense alert.
@@ -73,10 +89,13 @@ class SKey {
   static const activeUserId = 'active_user_id';
   static const trialUsed = 'trial_used';
 
-  static const upiVpa = 'upi_vpa';
-  static const upiPayeeName = 'upi_payee_name';
-  static const razorpayKeyId = 'razorpay_key_id';
-  static const paymentMode = 'payment_mode'; // upi_direct | razorpay
+  // There are deliberately no keys here for the UPI id, the payee name, the
+  // Razorpay key or the payment mode. They used to exist, and a settings row is
+  // editable by whoever holds the device: pointing the UPI id at your own handle,
+  // paying yourself ₹1 and submitting that reference granted Pro, because an
+  // offline check can only confirm that *a* reference was entered. The payment
+  // destination is publisher config and lives in the binary — see AppConfig and
+  // PaySetup.publisher(). Do not reintroduce it as a setting.
 
   static const otpMode = 'otp_mode'; // demo | firebase
   static const lastBackupAt = 'last_backup_at';

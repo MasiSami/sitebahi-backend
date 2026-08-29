@@ -6,12 +6,15 @@
 /// worth having — `flutter test` catches a regression here in a second.
 library;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sitebahi/calc/expr.dart';
 import 'package:sitebahi/core/config.dart';
+import 'package:sitebahi/core/errors.dart';
 import 'package:sitebahi/core/format.dart';
 import 'package:sitebahi/services/payments.dart';
 import 'package:sitebahi/services/report_doc.dart';
+import 'package:sitebahi/ui/widgets.dart';
 
 void main() {
   group('money', () {
@@ -189,6 +192,150 @@ void main() {
       expect(PaySetup.validVpa('sami masi@okaxis'), isFalse);
       expect(PaySetup.validVpa('samimasi5088@ok axis'), isFalse);
       expect(PaySetup.validVpa('samimasi5088@okaxis '), isTrue, reason: 'trimmed');
+    });
+
+    // The payer sees the payee name their own bank holds for the account, and
+    // separately the `pn` the link carries. Only the business handle may appear
+    // in either — never the account holder's personal name. This test is here to
+    // fail loudly if someone ever wires a user field into the payment link.
+    test('the QR payload names only the business handle', () {
+      final setup = PaySetup.publisher();
+      final payload = Payments(setup).upi.qrPayload(
+            amountPaise: 399900,
+            reference: 'pay_test_1',
+            note: 'SITEBAHI Pro — 1 month',
+          );
+      final q = Uri.parse(payload).queryParameters;
+      expect(q['pa'], 'samimasi5088@okaxis');
+      expect(q['pn'], 'Saami Masi');
+      expect(q['am'], '3999.00', reason: 'the amount is prefilled, not typed');
+      expect(q['cu'], 'INR');
+      expect(q['tr'], 'pay_test_1', reason: 'matches a bank statement to a row');
+    });
+
+    // Runs on the Dart VM, where canLaunchUpiApp is false — i.e. exactly the
+    // Windows case. A PC must be offered the QR and nothing that cannot work.
+    test('a desktop is offered the QR only, and told why', () {
+      final p = Payments(PaySetup.publisher());
+      expect(p.availableMethods(), [PayMethod.upiQr]);
+      expect(p.blockedReason(PayMethod.upiIntent), contains('no UPI app'));
+      expect(p.blockedReason(PayMethod.upiQr), isNull);
+      expect(p.blockedReason(PayMethod.card), PayPageGateway.unavailableMessage,
+          reason: 'no gateway key and no hosted page in this build');
+    });
+
+    test('a UTR is exactly twelve digits', () {
+      expect(UpiDirectGateway.validUtr('123456789012'), isTrue);
+      expect(UpiDirectGateway.validUtr(' 123456789012 '), isTrue);
+      expect(UpiDirectGateway.validUtr('12345678901'), isFalse);
+      expect(UpiDirectGateway.validUtr('1234567890123'), isFalse);
+      expect(UpiDirectGateway.validUtr('12345678901a'), isFalse);
+      expect(UpiDirectGateway.validUtr(''), isFalse);
+    });
+  });
+
+  // The formatter is a hand-rolled scan now, so the cases the old regex handled
+  // have to be pinned down — including the half-typed ones, which are the easy
+  // thing to break: a field that refuses "0." cannot be typed into at all.
+  group('number field', () {
+    TextEditingValue v(String s) => TextEditingValue(text: s, selection: TextSelection.collapsed(offset: s.length));
+    String? apply(DecimalFormatter f, String before, String after) =>
+        f.formatEditUpdate(v(before), v(after)).text;
+
+    test('accepts what a person types on the way to a number', () {
+      const f = DecimalFormatter(decimals: 2);
+      for (final s in ['', '0', '12', '12.', '12.5', '12.50', '.5', '.', '000123']) {
+        expect(apply(f, '', s), s, reason: '"$s" should be typeable');
+      }
+    });
+
+    test('rejects the edit rather than dropping characters', () {
+      const f = DecimalFormatter(decimals: 2);
+      // Old text is returned unchanged, so the field keeps what was already there
+      // instead of showing something the user did not type.
+      expect(apply(f, '12', '12a'), '12');
+      expect(apply(f, '12', '12 '), '12');
+      expect(apply(f, '12.5', '12.5.'), '12.5', reason: 'one decimal point only');
+      expect(apply(f, '12.50', '12.501'), '12.50', reason: 'decimals: 2');
+      expect(apply(f, '12', '१२'), '12', reason: 'Devanagari digits are not ASCII digits');
+      expect(apply(f, '12', '1,200'), '12');
+    });
+
+    test('a minus sign needs asking for', () {
+      expect(apply(const DecimalFormatter(), '', '-5'), '');
+      expect(apply(const DecimalFormatter(allowNegative: true), '', '-5'), '-5');
+      expect(apply(const DecimalFormatter(allowNegative: true), '', '-'), '-');
+      expect(apply(const DecimalFormatter(allowNegative: true), '5', '5-'), '5');
+      expect(apply(const DecimalFormatter(allowNegative: true), '', '--5'), '');
+    });
+
+    test('integer fields take no decimal point', () {
+      const f = DecimalFormatter(decimals: 0);
+      expect(apply(f, '12', '12.'), '12.', reason: 'the point alone is still mid-typing');
+      expect(apply(f, '12.', '12.5'), '12.', reason: 'but no digit may follow it');
+    });
+
+    // A paste, not a keystroke. The regex this replaced went quadratic here; the
+    // cap is what stops a megabyte reaching the text layout instead.
+    test('an absurd paste is refused outright', () {
+      const f = DecimalFormatter(decimals: 2);
+      expect(apply(f, '100', '9' * 25), '100');
+      expect(apply(f, '100', '${'9' * 40000}x'), '100');
+      expect(apply(f, '100', '9' * 24), '9' * 24, reason: 'the cap is a backstop, not a limit on money');
+    });
+  });
+
+  // What is on trial here is not the wording — it is that the wording is all
+  // there is. Every one of these used to reach a snackbar as `$e`, which for
+  // sqflite means the INSERT statement and its bound values.
+  group('error messages', () {
+    // The real thing, copied out of a failed write: statement, schema and the
+    // row's own values, all of which used to be shown on screen.
+    const raw = "DatabaseException(UNIQUE constraint failed: day_entries.site_id, "
+        "day_entries.labour_id) sql 'INSERT INTO day_entries (id, site_id, title, "
+        "amount_paise) VALUES (?, ?, ?, ?)' args [dbf3a1, site_9f2, Ramesh, 240000]";
+
+    test('nothing of the exception survives into the message', () {
+      final msg = friendlyError(Exception(raw), 'Could not save that entry');
+      expect(msg, startsWith('Could not save that entry.'));
+      for (final leak in ['INSERT', 'day_entries', 'site_id', 'Ramesh', '240000', 'sql', 'args', '?']) {
+        expect(msg.contains(leak), isFalse, reason: '"$leak" leaked into a user-facing message');
+      }
+      expect(msg, contains('already recorded'), reason: 'it still says what went wrong');
+    });
+
+    test('a full disk and a corrupt file are told apart', () {
+      // Both are file-level failures and both can mention a constraint, so the
+      // order of the checks in errorCause is load-bearing.
+      expect(errorCause(Exception('database or disk is full')), contains('disk is full'));
+      expect(errorCause(Exception('SqliteException(11): database disk image is malformed')),
+          contains('Restore your most recent backup'));
+      expect(errorCause(Exception('database is locked (code 5)')), contains('another window'));
+      expect(errorCause(Exception('attempt to write a readonly database')), contains('read-only'));
+    });
+
+    test('every branch ends in a sentence', () {
+      const cases = [
+        'UNIQUE constraint failed: sites.name',
+        'FOREIGN KEY constraint failed',
+        'NOT NULL constraint failed: day_entries.amount_paise',
+        'CHECK constraint failed: qty_positive',
+        'no such column: work_rates.name',
+        'PathAccessException: Cannot open file, access is denied',
+        'FileSystemException: Cannot open file, no such file or directory',
+        'SocketException: Failed host lookup',
+        'TimeoutException after 0:00:30.000000',
+        'MissingPluginException(No implementation found)',
+        'FormatException: Invalid double',
+        'something nobody has seen before',
+      ];
+      for (final c in cases) {
+        final out = errorCause(Exception(c));
+        expect(out, endsWith('.'), reason: 'joins onto "<action>. " so it must be a sentence: $c');
+        expect(out.length, greaterThan(20), reason: 'not a bare code: $c');
+        // A message that quotes the failure back is the bug being guarded here.
+        expect(out.contains('Exception'), isFalse, reason: 'raw text leaked for: $c');
+      }
     });
   });
 }

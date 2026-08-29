@@ -8,9 +8,8 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/brand.dart';
 import '../../core/config.dart';
 import '../../core/theme.dart';
 import '../../ui/widgets.dart';
@@ -34,17 +33,9 @@ class AboutPage extends StatelessWidget {
                 Center(
                   child: Column(
                     children: [
-                      Container(
-                        width: 76,
-                        height: 76,
-                        decoration: BoxDecoration(color: AppColor.primary, borderRadius: BorderRadius.circular(20)),
-                        child: const Center(
-                          child: Text('SB',
-                              style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
-                        ),
-                      ),
+                      const SbAppIcon(size: 78, shadow: true),
                       Gap.m,
-                      Text(AppConfig.appName, style: th.textTheme.headlineSmall),
+                      const SbWordmark(size: 30),
                       Text(AppConfig.appTagline, style: th.textTheme.bodyMedium),
                       const SizedBox(height: 4),
                       Text('Version ${AppConfig.appVersion}', style: th.textTheme.labelSmall),
@@ -85,16 +76,10 @@ class AboutPage extends StatelessWidget {
                 _Note(
                   Icons.account_balance_outlined,
                   'Payments',
-                  'UPI payments go straight to the owner\'s bank account with no gateway '
-                      'in between. Card and net-banking need a Razorpay key, added in '
-                      'Settings ▸ Payment setup.',
-                ),
-                Gap.l,
-                _LinkRow(
-                  icon: Icons.mail_outline_rounded,
-                  label: AppConfig.supportEmail,
-                  onTap: () => launchUrl(Uri(scheme: 'mailto', path: AppConfig.supportEmail)),
-                  onCopy: () => Clipboard.setData(const ClipboardData(text: AppConfig.supportEmail)),
+                  'Subscription payments go straight to the publisher\'s bank account by '
+                      'UPI, with no gateway in between. Where the money goes is fixed when '
+                      'the app is built — it is not a setting, so nothing on this device can '
+                      'redirect it.',
                 ),
                 Gap.xl,
                 Center(
@@ -166,34 +151,6 @@ class _Note extends StatelessWidget {
                 Text(body, style: th.textTheme.labelMedium?.copyWith(color: AppColor.body, height: 1.4)),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LinkRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final VoidCallback onCopy;
-  const _LinkRow({required this.icon, required this.label, required this.onTap, required this.onCopy});
-
-  @override
-  Widget build(BuildContext context) {
-    return SbCard(
-      onTap: onTap,
-      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-      child: Row(
-        children: [
-          Icon(icon, size: 19, color: AppColor.primaryDark),
-          Gap.m,
-          Expanded(child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
-          IconButton(
-            tooltip: 'Copy',
-            onPressed: onCopy,
-            icon: const Icon(Icons.copy_rounded, size: 17, color: AppColor.faint),
           ),
         ],
       ),

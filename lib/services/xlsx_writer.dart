@@ -281,7 +281,22 @@ class XlsxWriter {
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
       '</styleSheet>';
 
+  /// Makes [s] safe to drop into element text or a double-quoted attribute.
+  ///
+  /// The five entity replacements are the obvious half. The control-character
+  /// strip is the half that gets found late: XML 1.0 does not merely discourage
+  /// most C0 characters, it forbids them outright, and Excel's response to one is
+  /// not a warning about that cell — it is "We found a problem with some content
+  /// in this workbook", with the whole file refused. Nothing in the app types a
+  /// control character, but a note pasted from another program can carry one, and
+  /// then a site owner's export is broken for a reason no message on screen would
+  /// ever explain. Tab, newline and carriage return are legal and kept.
+  ///
+  /// `'` is deliberately not escaped: every attribute written here is delimited
+  /// with `"`, so an apostrophe in a site name is text, not a quote — and
+  /// `&apos;` in a client-facing spreadsheet cell would be the actual bug.
   static String _xml(String s) => s
+      .replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]'), '')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')

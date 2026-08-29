@@ -23,6 +23,7 @@ import 'package:provider/provider.dart';
 import '../../app/routes.dart';
 import '../../app/state.dart';
 import '../../core/config.dart';
+import '../../core/errors.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
@@ -236,7 +237,7 @@ class _ReportsViewState extends State<ReportsView> {
       }
       await _deliver(doc, out);
     } on Object catch (e) {
-      if (mounted) showSnack(context, 'Could not build that report: $e', error: true);
+      if (mounted) showSnack(context, friendlyError(e, 'Could not build that report'), error: true);
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -461,7 +462,7 @@ class _ReportsViewState extends State<ReportsView> {
       if (!mounted) return;
       showSnack(context, res.message, error: !res.ok);
     } on Object catch (e) {
-      if (mounted) showSnack(context, 'History export failed: $e', error: true);
+      if (mounted) showSnack(context, friendlyError(e, 'History export failed'), error: true);
     } finally {
       if (mounted) setState(() => _busy = null);
     }

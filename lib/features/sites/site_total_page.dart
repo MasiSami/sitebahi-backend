@@ -427,6 +427,7 @@ class _BucketCard extends StatelessWidget {
 
   static IconData _iconFor(String k) => switch (k) {
         EntryKind.labour => Icons.groups_2_outlined,
+        EntryKind.contractor => Icons.handshake_outlined,
         EntryKind.material => Icons.inventory_2_outlined,
         EntryKind.machinery => Icons.precision_manufacturing_outlined,
         EntryKind.fuel => Icons.local_gas_station_outlined,

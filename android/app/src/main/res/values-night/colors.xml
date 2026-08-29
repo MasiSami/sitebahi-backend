@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark mode: the same splash, on the app's dark surface instead of a white
+         flash. Matches AppColor.dBg. -->
+    <color name="splash_background">#FF0B1220</color>
+    <color name="ic_launcher_background">#FFF97316</color>
+</resources>

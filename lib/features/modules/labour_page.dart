@@ -275,7 +275,7 @@ class _WorkerRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       child: Row(
         children: [
-          Avatar(worker.name),
+          Avatar(Fmt.initials(worker.name)),
           Gap.m,
           Expanded(
             child: Column(

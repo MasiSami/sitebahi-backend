@@ -690,7 +690,13 @@ class DocumentRepo with _Soft {
     final map = f.toMap()
       ..['id'] = f.id.isEmpty ? newId() : f.id
       ..['created_at'] = f.createdAt == 0 ? nowMs() : f.createdAt;
-    await d.insert(table, map);
+    // Enqueued like every other write. A day photo that exists only on the phone
+    // that took it is the exact complaint this app is meant to answer, so the row
+    // has to be in the outbox for the sync to have anything to send.
+    await d.transaction((tx) async {
+      await tx.insert(table, map);
+      await enqueueOutbox(tx, entity: table, entityId: asStr(map['id']), op: 'insert');
+    });
     return DocumentFile.fromMap(map);
   }
 
@@ -700,6 +706,112 @@ class DocumentRepo with _Soft {
       siteDayId != null ? [siteDayId] : null,
     );
     return asInt(r.first['c']);
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+/// Rates agreed with contractors — the "what we said we'd pay" book.
+///
+/// Kept beside the masters rather than inside [DayRepo] because a rate is not a
+/// day's fact: it outlives the day, and the point of storing it is to be able to
+/// check a day's bill against what was agreed weeks earlier.
+class WorkRateRepo with _Soft {
+  const WorkRateRepo();
+
+  @override
+  String get table => 'work_rates';
+
+  /// [siteId] null returns everything; a site id returns that site's rates plus
+  /// the standing rates that apply everywhere.
+  Future<List<WorkRate>> list({String? siteId, bool activeOnly = false, String? query}) async {
+    final where = <String>['deleted_at IS NULL'];
+    final args = <Object?>[];
+    if (activeOnly) where.add('active = 1');
+    if (siteId != null) {
+      where.add('(site_id = ? OR site_id IS NULL)');
+      args.add(siteId);
+    }
+    if (query != null && query.trim().isNotEmpty) {
+      where.add("(lower(party_name) LIKE ? OR lower(work) LIKE ?)");
+      final q = '%${query.trim().toLowerCase()}%';
+      args.addAll([q, q]);
+    }
+    final rows = await d.query(
+      table,
+      where: where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'active DESC, sort_order ASC, updated_at DESC',
+    );
+    return rows.map(WorkRate.fromMap).toList();
+  }
+
+  Future<WorkRate> save(WorkRate r) async {
+    final t = nowMs();
+    final id = r.id.isEmpty ? newId() : r.id;
+    final map = r.toMap()
+      ..['id'] = id
+      ..['updated_at'] = t;
+    final exists = await d.query(table, columns: ['id'], where: 'id = ?', whereArgs: [id], limit: 1);
+    await d.transaction((tx) async {
+      if (exists.isEmpty) {
+        map['created_at'] = t;
+        await tx.insert(table, map);
+        await enqueueOutbox(tx, entity: table, entityId: id, op: 'insert');
+      } else {
+        await tx.update(table, map, where: 'id = ?', whereArgs: [id]);
+        await enqueueOutbox(tx, entity: table, entityId: id, op: 'update');
+      }
+    });
+    return WorkRate.fromMap(map);
+  }
+
+  Future<void> setActive(String id, bool active) async {
+    await d.transaction((tx) async {
+      await tx.update(table, {'active': active ? 1 : 0, 'updated_at': nowMs()},
+          where: 'id = ?', whereArgs: [id]);
+      await enqueueOutbox(tx, entity: table, entityId: id, op: 'update');
+    });
+  }
+
+  Future<int> count({bool activeOnly = true}) async {
+    final r = await d.rawQuery('SELECT COUNT(*) c FROM work_rates '
+        'WHERE deleted_at IS NULL${activeOnly ? ' AND active = 1' : ''}');
+    return asInt(r.first['c']);
+  }
+
+  /// How much has actually been paid against each rate, per site:
+  /// `rateId -> siteId -> paise`.
+  ///
+  /// Derived from the ledger on every read rather than cached on the rate row.
+  /// A stored "paid so far" would be a second copy of a number the day entries
+  /// already hold, and the two would eventually disagree — after an edit, a
+  /// delete, or a day that got unlocked and corrected. One query for the whole
+  /// screen keeps it honest and still costs a single index scan.
+  Future<Map<String, Map<String, int>>> paidByRate() async {
+    final rows = await d.rawQuery(
+      'SELECT work_rate_id rid, site_id sid, COALESCE(SUM(amount_paise),0) amt '
+      'FROM day_entries WHERE work_rate_id IS NOT NULL AND deleted_at IS NULL '
+      'GROUP BY work_rate_id, site_id',
+    );
+    final out = <String, Map<String, int>>{};
+    for (final r in rows) {
+      (out[asStr(r['rid'])] ??= <String, int>{})[asStr(r['sid'])] = asInt(r['amt']);
+    }
+    return out;
+  }
+
+  /// Every payment made against one rate, newest first — what the pay sheet
+  /// shows so nobody pays the same instalment twice.
+  Future<List<DayEntry>> payments(String rateId, {String? siteId}) async {
+    final args = <Object?>[rateId];
+    var where = 'work_rate_id = ? AND deleted_at IS NULL';
+    if (siteId != null) {
+      where += ' AND site_id = ?';
+      args.add(siteId);
+    }
+    final rows = await d.query('day_entries', where: where, whereArgs: args, orderBy: 'date DESC, created_at DESC');
+    return rows.map(DayEntry.fromMap).toList();
   }
 }
 
