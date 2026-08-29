@@ -40,4 +40,12 @@ class Routes {
   static const checkout = '/plans/checkout';
   static const recycleBin = '/settings/recycle-bin';
   static const about = '/settings/about';
+
+  /// The privacy policy, rendered from text compiled into the app.
+  ///
+  /// Both stores demand a reachable policy URL, and that URL is in
+  /// [AppConfig.privacyPolicyUrl] for the listing. This route is the same words
+  /// offline, because the app is usually offline and "read our policy on the
+  /// web" is not an answer on a site with no signal.
+  static const privacy = '/settings/privacy';
 }

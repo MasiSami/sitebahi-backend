@@ -10,7 +10,25 @@
     <application
         android:label="SITEBAHI"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="false"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
+        <!-- Backup is off on purpose, and all three attributes above are needed
+             to actually turn it off across the versions this app supports.
+
+             `allowBackup="false"` blocks the Android-managed cloud backup and,
+             more to the point, blocks `adb backup` — which on a phone with USB
+             debugging on would otherwise hand over the whole ledger without
+             ever meeting the app lock. On Android 12+ cloud backup and
+             device-to-device transfer are configured separately, which is what
+             data_extraction_rules.xml covers.
+
+             Users are not left without a way to move their data: Settings ▸
+             Backup writes an encrypted file they choose the destination for.
+             That is a deliberate, visible act; a silent system backup of a
+             money ledger to an account the user has forgotten about is not. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"

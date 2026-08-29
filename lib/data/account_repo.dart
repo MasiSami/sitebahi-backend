@@ -9,6 +9,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
@@ -58,7 +59,7 @@ class SettingsRepo {
 
 // ---------------------------------------------------------------------------
 
-enum AuthFailure { none, invalidPhone, invalidOtp, otpExpired, noAccount, accountExists, unknown }
+enum AuthFailure { none, invalidPhone, noAccount, accountExists, unknown }
 
 class AuthResult {
   final UserAccount? user;
@@ -69,11 +70,35 @@ class AuthResult {
   bool get ok => failure == AuthFailure.none && user != null;
 }
 
+/// The answer from [AccountRepo.checkPin].
+///
+/// Three outcomes, not two: a wrong PIN with tries left is a different thing
+/// from a wrong PIN that has just started a lockout, and the screen has to say
+/// so or the user is left tapping at a field that has stopped listening.
+class PinCheck {
+  /// Null when the PIN was accepted.
+  final int? triesLeft;
+
+  /// Seconds to wait. Zero unless a lockout is in force.
+  final int waitSeconds;
+
+  const PinCheck.ok() : triesLeft = null, waitSeconds = 0;
+  const PinCheck.bad(this.triesLeft) : waitSeconds = 0;
+  const PinCheck.wait(this.waitSeconds) : triesLeft = 0;
+
+  bool get ok => triesLeft == null;
+  bool get lockedOut => waitSeconds > 0;
+}
+
 class AccountRepo {
   const AccountRepo();
 
   Database get _d => AppDb.instance.db;
   SettingsRepo get _settings => const SettingsRepo();
+
+  /// Salt source for the app-lock PIN. `Random.secure()` is the OS CSPRNG;
+  /// `Random()` would be seeded from the clock, which is guessable.
+  static final Random _rand = Random.secure();
 
   // ----- users -------------------------------------------------------------
 
@@ -190,16 +215,104 @@ class AccountRepo {
     await _settings.set(SKey.activeUserId, '');
   }
 
-  // ----- OTP ---------------------------------------------------------------
+  // ----- app lock ----------------------------------------------------------
   //
-  // Demo mode derives a stable 6-digit code from the phone number so the app is
-  // fully usable offline with no SMS vendor. Swap `otp_mode` to `firebase` and
-  // implement OtpSender to go live — nothing else changes.
+  // What this is, and what it is not.
+  //
+  // IS:  a gate on the screen. Turn it on and SITEBAHI asks for a 6-digit PIN
+  //      every time it opens, so handing the phone to a supervisor does not hand
+  //      over the ledger.
+  // NOT: encryption. The database file is not encrypted by this and never was —
+  //      anyone with the file and a copy of sqlite can read it. Saying otherwise
+  //      in the UI would be a lie, so the UI does not.
+  //
+  // The PIN is stored as PBKDF2-HMAC-SHA256, 60,000 rounds, with a per-install
+  // random salt. A bare sha256 of six digits is worthless: the whole keyspace is
+  // a million entries and a laptop hashes it in under a second. 60,000 rounds
+  // costs the honest user about 40 ms once per launch and costs an attacker the
+  // same 60,000× on every one of those million guesses. The lockout in
+  // [checkPin] is the other half — it is what stops the guessing at 5 tries.
 
-  static String demoOtpFor(String phone) {
-    final digest = sha256.convert(utf8.encode('sitebahi-otp:${_normPhone(phone)}'));
-    final n = digest.bytes.take(4).fold<int>(0, (a, b) => (a << 8) | b);
-    return (n % 900000 + 100000).toString();
+  static const _pinRounds = 60000;
+
+  Future<bool> get lockEnabled async => (await _settings.get(SKey.appLockHash) ?? '').isNotEmpty;
+
+  /// Derives the stored digest. Public only so a test can prove that the same
+  /// PIN with a different salt lands somewhere else.
+  static String pinDigest(String pin, String salt) {
+    // PBKDF2 proper: the PRF is HMAC-SHA256, the password is the PIN, and one
+    // output block is enough (dkLen 32 = hLen), so what gets appended to the
+    // salt for the first block is INT_32_BE(1). Those four bytes are written as
+    // a list rather than as escapes inside a string literal because an inline
+    // NUL is legal Dart but makes the whole file read as binary to grep and to
+    // anything else that scans the tree.
+    final hmac = Hmac(sha256, utf8.encode(pin));
+    var block = hmac.convert(<int>[...utf8.encode(salt), 0, 0, 0, 1]).bytes;
+    final out = List<int>.from(block);
+    for (var i = 1; i < _pinRounds; i++) {
+      block = hmac.convert(block).bytes;
+      for (var j = 0; j < out.length; j++) {
+        out[j] ^= block[j];
+      }
+    }
+    return base64Url.encode(out);
+  }
+
+  static bool validPin(String pin) => RegExp(r'^\d{6}$').hasMatch(pin);
+
+  /// Turns the lock on, or changes the PIN. Clears any lockout in force.
+  Future<void> setPin(String pin) async {
+    final salt = base64Url.encode(
+      List<int>.generate(16, (_) => _rand.nextInt(256)),
+    );
+    await _settings.set(SKey.appLockSalt, salt);
+    await _settings.set(SKey.appLockHash, pinDigest(pin, salt));
+    await _settings.set(SKey.appLockFails, '0');
+    await _settings.set(SKey.appLockUntil, '0');
+    await writeAudit(_d, action: 'lock.set');
+  }
+
+  Future<void> clearPin() async {
+    await _settings.set(SKey.appLockHash, '');
+    await _settings.set(SKey.appLockSalt, '');
+    await _settings.set(SKey.appLockFails, '0');
+    await _settings.set(SKey.appLockUntil, '0');
+    await writeAudit(_d, action: 'lock.cleared');
+  }
+
+  /// Checks [pin] against the stored digest, applying the lockout.
+  ///
+  /// Returns the seconds still to wait when locked out, so the screen can count
+  /// down instead of just refusing. The delay doubles from 30 s and stops at
+  /// 15 minutes: long enough that a million guesses is centuries, short enough
+  /// that the owner who fat-fingered it five times is not shut out for the day.
+  Future<PinCheck> checkPin(String pin) async {
+    final until = int.tryParse(await _settings.get(SKey.appLockUntil) ?? '0') ?? 0;
+    final now = nowMs();
+    if (until > now) {
+      return PinCheck.wait(((until - now) / 1000).ceil());
+    }
+
+    final salt = await _settings.get(SKey.appLockSalt) ?? '';
+    final want = await _settings.get(SKey.appLockHash) ?? '';
+    if (want.isEmpty) return const PinCheck.ok();
+
+    if (pinDigest(pin, salt) == want) {
+      await _settings.set(SKey.appLockFails, '0');
+      await _settings.set(SKey.appLockUntil, '0');
+      return const PinCheck.ok();
+    }
+
+    final fails = (int.tryParse(await _settings.get(SKey.appLockFails) ?? '0') ?? 0) + 1;
+    await _settings.set(SKey.appLockFails, '$fails');
+    if (fails >= 5) {
+      final steps = fails - 5;
+      final waitMs = (30000 * (1 << (steps > 5 ? 5 : steps))).clamp(30000, 900000);
+      await _settings.set(SKey.appLockUntil, '${now + waitMs}');
+      await writeAudit(_d, action: 'lock.lockout', detail: 'after $fails tries');
+      return PinCheck.wait((waitMs / 1000).ceil());
+    }
+    return PinCheck.bad(5 - fails);
   }
 
   // ----- subscription ------------------------------------------------------
@@ -248,6 +361,10 @@ class AccountRepo {
   }
 
   Future<Entitlements> entitlements(String userId) async {
+    // A Play / App Store build has no paid tier to read — see AppConfig.store.
+    // Short-circuiting here rather than at the call sites means a store build
+    // cannot end up with one screen locked because it asked a different way.
+    if (AppConfig.isStoreBuild) return const Entitlements.pro();
     final s = await subscription(userId);
     return s.isPro ? const Entitlements.pro() : const Entitlements.free();
   }

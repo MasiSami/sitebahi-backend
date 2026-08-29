@@ -10,11 +10,14 @@ plugins {
 // ---------------------------------------------------------------------------
 // Release signing
 //
-// SITEBAHI is sideloaded, not published to the Play Store. That makes the
-// signing key more important than usual, not less: Android will refuse to
-// install an update whose signature differs from the installed copy, so every
-// release has to be signed with the SAME key or users must uninstall (and lose
-// nothing, since data survives — but it is still a bad experience).
+// The same key signs the sideloaded APKs and the Play bundle. That makes it
+// more important than usual, not less: Android refuses to install an update
+// whose signature differs from the installed copy, and Play refuses an upload
+// signed with anything but the key the first upload used. Lose this file and
+// the listing can only ever be replaced by a new one under a new package name.
+//
+// (Play App Signing re-signs the delivered APKs with Google's own key, but the
+// *upload* key is still this one and is still unrecoverable if lost.)
 //
 // The key is never committed. Put it in android/key.properties:
 //
@@ -36,7 +39,19 @@ if (hasReleaseKey) {
 
 android {
     namespace = "com.sitebahi.sitebahi"
-    compileSdk = flutter.compileSdkVersion
+
+    // Pinned, not inherited from `flutter.*`.
+    //
+    // Play enforces a floor on targetSdk for every new upload and raises it each
+    // August, so the number that a release was tested against has to be a fact
+    // in this file rather than whatever the installed Flutter happened to default
+    // to on the day. It also means `flutter upgrade` cannot silently change the
+    // API level of a build that is already live.
+    //
+    // targetSdk 36 = Android 16, comfortably above Play's current floor (35).
+    // minSdk 24 = Android 7.0, which is Flutter's own floor and still covers
+    // essentially every phone a site supervisor is carrying.
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -46,8 +61,8 @@ android {
 
     defaultConfig {
         applicationId = "com.sitebahi.sitebahi"
-        minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        minSdk = 24
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         // The app ships one language and formats its own money and dates, so

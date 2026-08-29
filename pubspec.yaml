@@ -50,6 +50,14 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^5.0.0
 
+  # Runs a test inside the real app process, on a real device or desktop window,
+  # instead of in the fake-async harness `flutter test` normally uses. That is
+  # the only way to exercise a screen with data in it: sqflite's FFI futures
+  # never complete inside a widget test (see test/helpers.dart), so the store
+  # screenshots and any end-to-end check have to go through this.
+  integration_test:
+    sdk: flutter
+
 flutter:
   uses-material-design: true
   assets:

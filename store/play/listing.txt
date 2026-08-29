@@ -1,0 +1,117 @@
+SITEBAHI — Google Play listing copy
+===================================
+Paste each block into Play Console ▸ Grow ▸ Store presence ▸ Main store listing.
+Character limits are Play's own and each block below is already inside them.
+
+
+APP NAME  (limit 30)
+--------------------
+SITEBAHI: Site & Money Ledger
+
+
+SHORT DESCRIPTION  (limit 80)
+-----------------------------
+Site ledger for contractors: wages, materials, bills — works fully offline.
+
+
+FULL DESCRIPTION  (limit 4000)
+------------------------------
+SITEBAHI is a site diary and a money ledger in one app, built for the way work
+actually runs on an Indian construction site — a supervisor with a phone, no
+signal, and thirty people to pay on Saturday.
+
+Everything is stored on your own phone. There is no account to create with an
+email, no cloud, and no waiting for the internet.
+
+DAY BY DAY
+• Open a site, add a day, and record what happened: who came, what was used,
+  what was spent, what was paid.
+• Attendance with half-days and overtime, so wages come out right.
+• Every day rolls up into the site total by itself — labour, material,
+  machinery, fuel, transport, contractor and other, with paid and unpaid split
+  out so you always know what is still owed.
+• Lock a day once it is settled so nobody edits it later.
+
+LABOUR AND CONTRACTORS
+• Rates per person or per party, per day or per unit of work.
+• Advances and payments recorded against the person who took them.
+• A running balance for every mistri, mazdoor and thekedar.
+
+MATERIALS, MACHINERY AND BILLS
+• Material in and out with rate, quantity and vendor.
+• Machinery and fuel by hours or by trip.
+• Vendor bills with bill number and what is still unpaid.
+• RA bills and measurement entries for work billed to the client.
+• Payments in and out, with UTR or reference kept against each one.
+
+REPORTS THAT LOOK LIKE PAPER
+• Site summary, day register, labour register, material register and payment
+  statement.
+• Export any of them as PDF or Excel and send them on WhatsApp or email.
+• Charts for spend by head and spend over time.
+
+120+ SITE CALCULATORS
+Concrete and mortar mixes, steel weight and bar bending, brick and block
+counts, plaster and tile quantities, area and volume, metal weight by section,
+excavation and filling, beam and slab loads, plus rate, margin and EMI —
+grouped so you can find one in two taps. Build your own formula if the one you
+need is not there.
+
+PHOTOS AND DOCUMENTS
+Attach site photos, bills and drawings to a day or to a site, straight from the
+camera or the gallery.
+
+BUILT TO BE PRIVATE
+• Your ledger never leaves the phone. SITEBAHI has no server.
+• Optional 6-digit app lock, so handing the phone to someone does not hand over
+  your accounts.
+• Backup and restore to a file you choose, on your own storage.
+• Delete your account and every record from inside the app, in two taps.
+
+NO SUBSCRIPTION
+This edition has no paid tier. Every module, every calculator and any number of
+sites are included, and there is nothing to buy inside the app.
+
+WORKS THE SAME EVERYWHERE
+The same ledger, laid out for a phone on site and for a big screen in the
+office.
+
+Questions or a bug? Write to support@sitebahi.app and a person will answer.
+
+
+RELEASE NOTES — 1.0.0  (limit 500, per language)
+------------------------------------------------
+First release.
+
+• Sites, days and attendance with half-days and overtime
+• Labour, contractor, material, machinery, fuel and transport heads
+• Vendor bills, RA bills, measurements and payments with UTR
+• PDF and Excel export of every register
+• 120+ site calculators, plus your own formulas
+• Optional 6-digit app lock, backup and restore
+• Works fully offline — nothing leaves your phone
+
+
+STORE SETTINGS  (Play Console ▸ Store presence ▸ Store settings)
+----------------------------------------------------------------
+App category ......... Business
+Tags ................. Construction, Accounting & finance, Project management
+Contact email ........ support@sitebahi.app
+Contact website ...... https://sitebahi.github.io/
+Contact phone ........ leave blank (optional, and it becomes public)
+External marketing ... off — this app has no ads and no promotion pixels
+
+Privacy policy URL ... https://sitebahi.github.io/privacy.html
+  Required for every app on Play, whether or not it collects anything.
+  scripts/gen_legal_html.dart writes that page out of lib/core/legal.dart, so
+  the text on the site and the text inside the app cannot drift apart.
+
+
+GRAPHICS  (all already generated — see scripts/gen_art.py)
+----------------------------------------------------------
+App icon .............. store/play/icon-512.png        512 x 512, 32-bit PNG
+Feature graphic ....... store/play/feature-graphic.png 1024 x 500, no alpha
+Phone screenshots ..... store/play/screenshots/*.png   1080 x 2160, min 2, max 8
+Tablet screenshots .... not supplied. Play does not require them; the listing
+                        simply will not be promoted on tablet surfaces.
+Promo video ........... none.

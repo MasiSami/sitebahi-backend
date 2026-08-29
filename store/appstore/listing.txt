@@ -1,0 +1,208 @@
+SITEBAHI — App Store Connect listing copy
+=========================================
+Paste each block into App Store Connect ▸ your app ▸ (version) ▸ App Information
+and App Store ▸ iOS App. Apple's character limits are noted and every block is
+already inside them. Nothing here mentions another platform: Guideline 2.3.10
+rejects descriptions that name Android, Windows or a competing store.
+
+
+APP NAME  (limit 30)
+--------------------
+SITEBAHI: Site & Money Ledger
+
+
+SUBTITLE  (limit 30)
+--------------------
+Site diary, wages and bills
+
+
+PROMOTIONAL TEXT  (limit 170 — editable any time, without a new build)
+---------------------------------------------------------------------
+Every site, every day, every rupee — in one register that works with no signal.
+Wages, materials, bills and 120+ site calculators, all kept on your own iPhone.
+
+
+KEYWORDS  (limit 100 characters including commas; no spaces, no plurals)
+-----------------------------------------------------------------------
+contractor,thekedar,labour,mistri,wage,site,ledger,khata,material,bill,civil,estimate
+
+Notes on the choices, for when this is revised:
+ * The app name and subtitle are already indexed, so "SITEBAHI", "diary",
+   "money" and "bills" are deliberately absent here — repeating them wastes
+   characters and does not rank you higher.
+ * Singular only. Apple stems plurals, so "wage" also matches "wages".
+ * No competitor names and no "construction accounting software" phrases — a
+   keyword field is matched term by term, not as a sentence.
+
+
+CATEGORY
+--------
+Primary ....... Business
+Secondary ..... Productivity
+
+
+DESCRIPTION  (limit 4000)
+-------------------------
+SITEBAHI is a site diary and a money ledger in one app, built for the way work
+actually runs on a construction site — a supervisor with a phone, no signal,
+and thirty people to pay on Saturday.
+
+Everything stays on your own iPhone. There is no cloud account to create and
+nothing to wait for.
+
+DAY BY DAY
+• Open a site, add a day, and record what happened: who came, what was used,
+  what was spent, what was paid.
+• Attendance with half-days and overtime, so wages come out right.
+• Every day rolls up into the site total by itself — labour, material,
+  machinery, fuel, transport, contractor and other — with paid and unpaid split
+  out, so you always know what is still owed.
+• Lock a day once it is settled so nobody edits it later.
+
+LABOUR AND CONTRACTORS
+• Rates per person or per party, per day or per unit of work.
+• Advances and payments recorded against the person who took them.
+• A running balance for every mistri, mazdoor and thekedar.
+
+MATERIALS, MACHINERY AND BILLS
+• Material in and out with rate, quantity and vendor.
+• Machinery and fuel by hours or by trip.
+• Vendor bills with bill number and what is still unpaid.
+• RA bills and measurement entries for work billed to the client.
+• Payments in and out, with the UTR or reference kept against each one.
+
+REPORTS THAT LOOK LIKE PAPER
+• Site summary, day register, labour register, material register and payment
+  statement.
+• Export any of them as PDF or Excel and send them straight from the share
+  sheet.
+• Charts for spend by head and spend over time.
+
+120+ SITE CALCULATORS
+Concrete and mortar mixes, steel weight and bar bending, brick and block
+counts, plaster and tile quantities, area and volume, metal weight by section,
+excavation and filling, beam and slab loads, plus rate, margin and EMI —
+grouped so you can find one in two taps. Build your own formula if the one you
+need is not there.
+
+PHOTOS AND DOCUMENTS
+Attach site photos, bills and drawings to a day or to a site, from the camera or
+your photo library.
+
+BUILT TO BE PRIVATE
+• Your ledger never leaves the phone. SITEBAHI has no server.
+• Optional 6-digit app lock, so handing the phone to someone does not hand over
+  your accounts.
+• Backup and restore to a file you choose.
+• Delete your account and every record from inside the app, in two taps.
+
+NOTHING TO BUY
+Every module, every calculator and any number of sites are included. There is
+no subscription and no in-app purchase.
+
+Questions or a bug? Write to support@sitebahi.app and a person will answer.
+
+
+WHAT'S NEW — 1.0.0  (limit 4000)
+--------------------------------
+First release.
+
+• Sites, days and attendance with half-days and overtime
+• Labour, contractor, material, machinery, fuel and transport heads
+• Vendor bills, RA bills, measurements and payments with UTR
+• PDF and Excel export of every register
+• 120+ site calculators, plus your own formulas
+• Optional 6-digit app lock, backup and restore
+• Works fully offline — nothing leaves your phone
+
+
+URLS AND COPYRIGHT
+------------------
+Support URL ......... https://sitebahi.github.io/support.html
+Marketing URL ....... https://sitebahi.github.io/          (optional)
+Privacy Policy URL .. https://sitebahi.github.io/privacy.html   (mandatory)
+Copyright ........... 2026 SITEBAHI
+
+A Support URL is mandatory and must be a real page that names a way to reach a
+human. `scripts/gen_legal_html.dart` writes support.html and privacy.html out of
+lib/core/legal.dart, so the pages cannot drift from the text shown in the app.
+
+
+AGE RATING  (App Store Connect ▸ App Information ▸ Age Rating)
+--------------------------------------------------------------
+Answer "None" / "No" to every question. Expected rating: 4+.
+
+  Cartoon or fantasy violence, realistic violence .......... None
+  Sexual content, nudity, profanity, crude humour .......... None
+  Alcohol, tobacco, drug use or references ................. None
+  Simulated gambling, contests ............................. None
+  Horror or fear themes .................................... None
+  Medical or treatment information ......................... None
+  Unrestricted web access .................................. No
+      The app has no in-app browser. External links open in Safari.
+  Gambling and contests .................................... No
+  Age assurance / age verification ......................... No
+  Made for Kids ............................................ No
+
+
+APP PRIVACY  (App Store Connect ▸ App Privacy)
+----------------------------------------------
+Data collection ..... "Data Not Collected"
+
+That single answer is the whole section, and it is accurate: there is no
+`http` client, no analytics SDK, no crash reporter and no advertising
+identifier anywhere in the binary. Apple's definition of collection is
+transmission off the device; a ledger written to the app container is storage,
+not collection. PrivacyInfo.xcprivacy declares the three required-reason APIs
+the app really calls (file timestamps, NSUserDefaults, disk space).
+
+
+APP REVIEW INFORMATION  (the notes field — paste verbatim)
+----------------------------------------------------------
+Sign-in needs no test account and no OTP.
+
+On the first screen, enter any 10-digit Indian mobile number that starts with
+6, 7, 8 or 9 — for example 9327198035 — and a name. That is the whole sign-in.
+This version keeps every record on the device, so the mobile number is a local
+identity for the ledger, not a credential checked against a server. There is no
+SMS, no password and no verification step to wait for, which is why no demo
+account is supplied.
+
+The app is fully offline. It has no server, sends no data anywhere, contains no
+advertising and no analytics. Airplane mode changes nothing.
+
+There is nothing to buy: no subscription, no in-app purchase, no external
+purchase link. Every feature is available immediately.
+
+Where to find the two things review usually checks for:
+ • Account deletion (5.1.1(v)): Profile tab ▸ Account ▸ Delete my account. It
+   removes the user row, every site, every entry and the attachment files, and
+   returns to the sign-in screen.
+ • Camera and photo library (5.1.1): optional, and only reached by tapping
+   "Add photo" on a site or a day. Declining the permission leaves the rest of
+   the app working.
+
+Sign in with Apple (4.8) is not applicable: the app offers no third-party or
+social login — no Google, no Facebook, no email/password service — only the
+local mobile-number identity described above.
+
+To see the app with data in it quickly: Sites ▸ + ▸ any name ▸ Save, then open
+the site, Add day, and add an entry under Labour or Material. Everything else
+(reports, exports, calculators) is reachable from the bottom bar without setup.
+
+Contact for review questions: support@sitebahi.app
+
+
+SCREENSHOTS
+-----------
+Required set ..... 6.9-inch iPhone — 1290 x 2796 or 1320 x 2868, 3 to 10 shots.
+                   Apple scales this set down for every smaller iPhone, so no
+                   other size has to be supplied.
+Not required ..... iPad. The target is iPhone-only (TARGETED_DEVICE_FAMILY = 1
+                   in ios/Runner.xcodeproj/project.pbxproj), so App Store
+                   Connect does not ask for an iPad set at all.
+App preview ...... none.
+
+Produce them with `integration_test/screenshots_test.dart` on the Mac CI, where
+a real iOS simulator is available; see codemagic.yaml, workflow
+`ios-screenshots`. The same test file drives the Android shots.

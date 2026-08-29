@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Sitebahi</string>
+	<string>SITEBAHI</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -67,15 +67,26 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<!-- Attachments: the camera and the photo library. iOS refuses to open
-	     either without a reason string, and the reason is shown to the user. -->
+	     either without a reason string, and the reason is shown to the user.
+
+	     There is deliberately no NSMicrophoneUsageDescription. SITEBAHI only ever
+	     calls image_picker's pickImage / pickMultiImage, so no audio is recorded
+	     and no microphone prompt can appear. An earlier copy of this file carried
+	     the string with the text "Not used by SITEBAHI", which is exactly the
+	     kind of unjustified declaration App Review pushes back on: a purpose
+	     string is a promise about a feature, and there is no feature here. -->
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos of the work on site and attach them to the day's record.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Attach photos of the work, vendor bills and drawings to a site.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save a site photo or an exported report back to your photo library.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Not used by SITEBAHI. The camera picker declares it on iOS.</string>
+	<!-- Export compliance. SITEBAHI uses only the encryption Apple exempts:
+	     HTTPS through the OS, and PBKDF2-HMAC-SHA256 to hash the app-lock PIN.
+	     Declaring this here is what stops App Store Connect asking the export
+	     question by hand on every single upload. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<!-- UPI apps, so a payment can be handed to the one the user already has.
 	     Without this list iOS reports every scheme as unavailable. -->
 	<key>LSApplicationQueriesSchemes</key>

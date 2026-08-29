@@ -1,0 +1,255 @@
+# ===========================================================================
+# SITEBAHI — cloud build and release.
+#
+# WHY THIS FILE EXISTS
+#   The App Store can only be reached from a Mac, and there is no Mac here.
+#   Codemagic rents one by the minute (500 free minutes a month on a Mac M2,
+#   which is roughly 20 iOS builds). Push the repo, connect it once, and the
+#   cloud Mac does the archive, the signing and the upload to TestFlight.
+#
+# WORKFLOWS
+#   ios-appstore     iOS release → TestFlight (and, when you flip one line,
+#                    straight into App Review).
+#   android-play     Play Store app bundle → Internal testing track.
+#   ios-screenshots  Runs the app on an iPhone 16 Pro Max simulator and saves
+#                    the 6.9-inch screenshots the listing requires.
+#
+# WHAT YOU MUST PASTE IN, ONCE  (Codemagic ▸ your app ▸ Settings)
+#
+#   For iOS — Teams/App settings ▸ Integrations ▸ Developer Portal:
+#     App Store Connect API key .... issuer id + key id + the .p8 file.
+#     Generate it at App Store Connect ▸ Users and Access ▸ Integrations ▸
+#     App Store Connect API, role "App Manager". Name the integration exactly
+#     `sitebahi-asc` so the `app_store_connect:` line below finds it.
+#     Then set APP_STORE_APP_ID (the numeric id in the App Store Connect URL)
+#     in the `appstore` variable group.
+#
+#   For Android — Environment variables, group `google-play`:
+#     SITEBAHI_KEYSTORE ......... the .jks, base64 encoded, marked Secure
+#                                 (base64 -w0 sitebahi-release.jks)
+#     SITEBAHI_KEYSTORE_PASSWORD  marked Secure
+#     SITEBAHI_KEY_ALIAS ........ e.g. sitebahi
+#     SITEBAHI_KEY_PASSWORD ..... marked Secure
+#     GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+#                                 the JSON of a Google Cloud service account
+#                                 that has been invited in Play Console ▸ Users
+#                                 and permissions with "Release to testing
+#                                 tracks". Marked Secure.
+#
+#   Optional, both platforms — group `secrets`, only if you sell the sideload
+#   edition too: SITEBAHI_ACTIVATION_SECRET, SITEBAHI_UPI_VPA, SITEBAHI_UPI_NAME.
+#   Store builds never read them: they have no paid tier at all.
+#
+# THE ONE RULE
+#   Every upload needs a build number nobody has used before. Both workflows ask
+#   the store what the last one was and add one, so you never have to remember.
+# ===========================================================================
+
+definitions:
+  cache: &flutter_cache
+    cache_paths:
+      - ~/.pub-cache
+      - $HOME/Library/Caches/CocoaPods
+
+workflows:
+
+  # -------------------------------------------------------------------------
+  # iOS → TestFlight / App Store
+  # -------------------------------------------------------------------------
+  ios-appstore:
+    name: iOS - App Store / TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: sitebahi-asc
+    environment:
+      # `stable` tracks whatever Flutter ships. The code was written and tested
+      # against 3.44.7 with a pubspec constraint of >=3.4.0 <4.0.0, so pin this
+      # to 3.44.7 if a future stable ever breaks the build — the failure will be
+      # a compile error, not something subtle.
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        # Codemagic fetches (or creates) the distribution certificate and the
+        # App Store provisioning profile for this bundle id using the API key
+        # above. Nothing about signing is committed to the repo.
+        distribution_type: app_store
+        bundle_identifier: com.sitebahi.sitebahi
+      groups:
+        - appstore          # APP_STORE_APP_ID
+      vars:
+        BUNDLE_ID: com.sitebahi.sitebahi
+    cache: *flutter_cache
+    triggering:
+      # Deliberately manual. An automatic upload on every push burns Mac minutes
+      # and fills TestFlight with builds nobody asked for. Press Start Build.
+      events: []
+    scripts:
+      - name: Flutter packages
+        script: flutter pub get
+
+      - name: Analyse
+        script: flutter analyze
+
+      - name: Test
+        # One file at a time: several suites open a real SQLite database and
+        # override the target platform, and in parallel they see each other's
+        # state.
+        script: flutter test --concurrency=1
+
+      - name: Pods
+        script: |
+          cd ios
+          pod install --repo-update
+
+      - name: Apply the provisioning profile to the Xcode project
+        # The repo has no DEVELOPMENT_TEAM and no profile UUID in it on purpose.
+        # This writes both in, from the profile Codemagic just installed, and
+        # leaves a matching export_options.plist in $HOME.
+        script: xcode-project use-profiles
+
+      - name: Build the IPA
+        script: |
+          set -e
+          # Ask App Store Connect for the highest build number it has seen and
+          # add one. Apple rejects a repeat, and remembering by hand is exactly
+          # the kind of thing that fails at 1 a.m.
+          LAST=$(app-store-connect get-latest-build-number "$APP_STORE_APP_ID" 2>/dev/null || echo 0)
+          NEXT=$(( ${LAST:-0} + 1 ))
+          echo "Building build number $NEXT (App Store Connect's latest was ${LAST:-0})"
+
+          # SITEBAHI_STORE=appstore is what removes the paid tier from the
+          # binary: /plans and /plans/checkout become an "everything included"
+          # page and the upgrade row disappears. Apple requires every in-app
+          # unlock to go through StoreKit, so an upload without this define
+          # would be rejected under Guideline 3.1.1.
+          #
+          # The export options plist used here is the one `use-profiles` just
+          # generated, not ios/ExportOptions.plist — the generated one carries
+          # the team id and the profile mapping for this specific build. The
+          # committed file is for building on your own Mac, where Xcode supplies
+          # those itself.
+          flutter build ipa --release \
+            --build-number="$NEXT" \
+            --dart-define=SITEBAHI_STORE=appstore \
+            --export-options-plist=$HOME/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - build/ios/archive/*.xcarchive
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Goes to TestFlight, where you install it on your own iPhone through
+        # the TestFlight app and check it before any customer sees it.
+        submit_to_testflight: true
+        # Flip this to true only when the listing text, the screenshots, App
+        # Privacy and the reviewer notes are all filled in — see
+        # store/appstore/listing.txt. Submitting an incomplete listing wastes a
+        # review cycle, which is a day or two each time.
+        submit_to_app_store: false
+      email:
+        recipients:
+          - support@sitebahi.app
+        notify:
+          success: true
+          failure: true
+
+  # -------------------------------------------------------------------------
+  # Android → Play Store (Internal testing)
+  # -------------------------------------------------------------------------
+  android-play:
+    name: Android - Play Store bundle
+    # Linux, not a Mac: an Android build needs no Apple tooling and Linux
+    # minutes are far cheaper.
+    instance_type: linux_x2
+    max_build_duration: 45
+    environment:
+      flutter: stable
+      java: 17
+      groups:
+        - google-play     # SITEBAHI_KEYSTORE, SITEBAHI_KEYSTORE_PASSWORD,
+                          # SITEBAHI_KEY_ALIAS, SITEBAHI_KEY_PASSWORD,
+                          # GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+      vars:
+        PACKAGE_NAME: com.sitebahi.sitebahi
+    cache:
+      cache_paths:
+        - ~/.pub-cache
+        - ~/.gradle/caches
+    triggering:
+      events: []
+    scripts:
+      - name: Restore the upload keystore
+        # The keystore itself is never in the repo (android/.gitignore excludes
+        # *.jks and key.properties). It arrives base64 in a secure variable and
+        # is written to a path outside the working directory so a stray `git
+        # add -A` in a later step cannot pick it up.
+        #
+        # This key is irreplaceable: Play refuses an upload signed with anything
+        # but the key the first upload used, so losing it means a new listing
+        # under a new package name.
+        script: |
+          set -e
+          if [ -z "$SITEBAHI_KEYSTORE" ]; then
+            echo "SITEBAHI_KEYSTORE is not set. Add the google-play variable"
+            echo "group in Codemagic before running this workflow."
+            exit 1
+          fi
+          echo "$SITEBAHI_KEYSTORE" | base64 --decode > "$HOME/sitebahi-release.jks"
+          cat > android/key.properties <<EOF
+          storeFile=$HOME/sitebahi-release.jks
+          storePassword=$SITEBAHI_KEYSTORE_PASSWORD
+          keyAlias=$SITEBAHI_KEY_ALIAS
+          keyPassword=$SITEBAHI_KEY_PASSWORD
+          EOF
+          echo "key.properties written; keystore at \$HOME (not in the repo)."
+
+      - name: Flutter packages
+        script: flutter pub get
+
+      - name: Analyse
+        script: flutter analyze
+
+      - name: Test
+        script: flutter test --concurrency=1
+
+      - name: Build the app bundle
+        script: |
+          set -e
+          # Play refuses a versionCode it has already seen. Ask it what the
+          # highest one is, across every track, and add one.
+          LAST=$(google-play get-latest-build-number \
+                   --package-name "$PACKAGE_NAME" 2>/dev/null || echo 0)
+          NEXT=$(( ${LAST:-0} + 1 ))
+          echo "Building versionCode $NEXT (Play's latest was ${LAST:-0})"
+
+          # SITEBAHI_STORE=play removes the paid tier from the binary. Play
+          # requires in-app unlocks to be sold through Play Billing, so an
+          # upload that still carried the UPI paywall would be a policy
+          # rejection. See lib/core/config.dart and store/play/app-content.md.
+          flutter build appbundle --release \
+            --build-number="$NEXT" \
+            --dart-define=SITEBAHI_STORE=play
+    artifacts:
+      - build/app/outputs/bundle/release/*.aab
+      - build/app/outputs/mapping/release/mapping.txt
+      - build/app/outputs/**/*.txt
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        # Internal testing: visible only to the testers you list in Play Console,
+        # available in minutes rather than after a review. Move to `production`
+        # once you have installed it from Play yourself and it behaves.
+        track: internal
+        # Play's API cannot create the very first release of a listing. Upload
+        # one bundle by hand in Play Console ▸ Internal testing first; every
+        # release after that can come from here.
+        submit_as_draft: false
+      email:
+        recipients:
+          - support@sitebahi.app
+        notify:
+          success: true
+          failure: true

@@ -2,29 +2,52 @@
 REM ===========================================================================
 REM SITEBAHI - build the Android release.
 REM
-REM Produces, in build\android\:
+REM Two editions come out of this one script, because they are not the same app
+REM in the eyes of a store:
+REM
+REM   scripts\build_android.bat            <- the sideload edition (default)
+REM   scripts\build_android.bat play       <- the Play Store edition
+REM
+REM SIDELOAD (default) produces, in build\android\:
 REM
 REM   SITEBAHI-<ver>-arm64.apk      <- give this to almost everyone (2019+ phones)
 REM   SITEBAHI-<ver>-armeabi.apk    <- older 32-bit phones
 REM   SITEBAHI-<ver>-x64.apk        <- emulators and a few tablets
 REM   SITEBAHI-<ver>-universal.apk  <- works everywhere, ~2x the size
+REM   SITEBAHI-<ver>.aab            <- not installable; built for completeness
 REM
-REM SITEBAHI is sideloaded, not on the Play Store, so the per-ABI APKs are what
-REM people actually install. An .aab is built too, only because it is the format
-REM a store would want later; it cannot be installed directly.
+REM PLAY produces one file, SITEBAHI-<ver>-play.aab, built with
+REM --dart-define=SITEBAHI_STORE=play. That define is not cosmetic: it is what
+REM removes the paid tier from the build. Play requires every in-app unlock to
+REM be sold through Play Billing, so a UPI paywall inside a Play upload is a
+REM policy rejection, and AppConfig.isStoreBuild turns the whole plans and
+REM checkout flow into an "everything included" page instead. Upload an AAB
+REM built WITHOUT that define and the listing is at risk from the first review.
 REM
 REM Signing: put your key in android\key.properties (scripts\make_android_key.bat
 REM does it for you). Without it the build still runs but is signed with the DEBUG
 REM key - fine for testing your own phone, NOT fine to hand out, because the next
-REM release will refuse to install over it.
+REM release will refuse to install over it. Play refuses a debug-signed upload
+REM outright.
 REM ===========================================================================
 
 setlocal enabledelayedexpansion
 cd /d "%~dp0.."
 
+REM ---- Which edition -------------------------------------------------------
+set "MODE=%~1"
+if "%MODE%"=="" set "MODE=direct"
+set "STOREDEF="
+if /i "%MODE%"=="play" set "STOREDEF=--dart-define=SITEBAHI_STORE=play"
+if /i not "%MODE%"=="play" if /i not "%MODE%"=="direct" (
+    echo  [X] Unknown edition "%MODE%". Use no argument for the sideload build,
+    echo      or:  scripts\build_android.bat play
+    exit /b 1
+)
+
 echo.
 echo  ============================================
-echo   SITEBAHI  -  Android release build
+echo   SITEBAHI  -  Android release build ^(%MODE%^)
 echo  ============================================
 echo.
 
@@ -111,13 +134,22 @@ REM the target platform, and running those in parallel makes them see each
 REM other's state.
 call flutter test --concurrency=1 || goto :fail
 
-echo  [5/6] Building per-ABI APKs ^(this takes a few minutes^)...
+echo  [5/6] Building...
 call :read_secrets
-call flutter build apk --release --split-per-abi %DEFINES% || goto :fail
-echo        Building the universal APK...
-call flutter build apk --release %DEFINES% || goto :fail
-echo        Building the app bundle...
-call flutter build appbundle --release %DEFINES% || goto :fail
+if /i "%MODE%"=="play" (
+    REM Play takes an app bundle and splits the ABIs itself, so the per-ABI APKs
+    REM are pure waste here - and on a machine this tight on disk, three extra
+    REM release builds are the difference between finishing and running out.
+    echo        Building the Play app bundle ^(store edition, no paid tier^)...
+    call flutter build appbundle --release %STOREDEF% %DEFINES% || goto :fail
+) else (
+    echo        Building per-ABI APKs ^(this takes a few minutes^)...
+    call flutter build apk --release --split-per-abi %DEFINES% || goto :fail
+    echo        Building the universal APK...
+    call flutter build apk --release %DEFINES% || goto :fail
+    echo        Building the app bundle...
+    call flutter build appbundle --release %DEFINES% || goto :fail
+)
 
 REM ---- Collect the artefacts under one obvious name ------------------------
 echo  [6/6] Collecting artefacts...
@@ -131,12 +163,17 @@ for /f "tokens=2 delims=: " %%v in ('findstr /b /c:"version:" pubspec.yaml') do 
 set "OUT=build\android"
 if not exist "%OUT%" mkdir "%OUT%"
 set "APKS=build\app\outputs\flutter-apk"
+set "AAB=build\app\outputs\bundle\release\app-release.aab"
 
-if exist "%APKS%\app-arm64-v8a-release.apk"   copy /y "%APKS%\app-arm64-v8a-release.apk"   "%OUT%\SITEBAHI-%VER%-arm64.apk" >nul
-if exist "%APKS%\app-armeabi-v7a-release.apk" copy /y "%APKS%\app-armeabi-v7a-release.apk" "%OUT%\SITEBAHI-%VER%-armeabi.apk" >nul
-if exist "%APKS%\app-x86_64-release.apk"      copy /y "%APKS%\app-x86_64-release.apk"      "%OUT%\SITEBAHI-%VER%-x64.apk" >nul
-if exist "%APKS%\app-release.apk"             copy /y "%APKS%\app-release.apk"             "%OUT%\SITEBAHI-%VER%-universal.apk" >nul
-if exist "build\app\outputs\bundle\release\app-release.aab" copy /y "build\app\outputs\bundle\release\app-release.aab" "%OUT%\SITEBAHI-%VER%.aab" >nul
+if /i "%MODE%"=="play" (
+    if exist "%AAB%" copy /y "%AAB%" "%OUT%\SITEBAHI-%VER%-play.aab" >nul
+) else (
+    if exist "%APKS%\app-arm64-v8a-release.apk"   copy /y "%APKS%\app-arm64-v8a-release.apk"   "%OUT%\SITEBAHI-%VER%-arm64.apk" >nul
+    if exist "%APKS%\app-armeabi-v7a-release.apk" copy /y "%APKS%\app-armeabi-v7a-release.apk" "%OUT%\SITEBAHI-%VER%-armeabi.apk" >nul
+    if exist "%APKS%\app-x86_64-release.apk"      copy /y "%APKS%\app-x86_64-release.apk"      "%OUT%\SITEBAHI-%VER%-x64.apk" >nul
+    if exist "%APKS%\app-release.apk"             copy /y "%APKS%\app-release.apk"             "%OUT%\SITEBAHI-%VER%-universal.apk" >nul
+    if exist "%AAB%" copy /y "%AAB%" "%OUT%\SITEBAHI-%VER%.aab" >nul
+)
 
 echo.
 echo  ============================================
@@ -146,6 +183,16 @@ echo   %CD%\%OUT%
 echo.
 dir /b "%OUT%"
 echo.
+if /i "%MODE%"=="play" (
+    echo   Upload SITEBAHI-%VER%-play.aab in Play Console:
+    echo     Test and release ^> Production ^(or Internal testing^) ^> Create new release
+    echo.
+    echo   Every release needs a NEW versionCode. Bump the +number after the
+    echo   version in pubspec.yaml; Play rejects a repeat.
+    echo.
+    echo   The listing text, Data safety and App content answers are in store\play\.
+    goto :done
+)
 echo   To install on a connected phone:
 echo     flutter install --release
 echo   Or copy SITEBAHI-%VER%-arm64.apk to the phone and open it

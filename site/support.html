@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support — SITEBAHI</title>
+<style>
+  :root { color-scheme: light dark; --ink:#14181f; --dim:#5a6472; --bg:#fff; --line:#e5e8ee; --accent:#0b6b4f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink:#e9edf3; --dim:#9aa5b4; --bg:#12151a; --line:#252b34; --accent:#4bd0a0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; }
+  main { max-width:44rem; margin:0 auto; padding:2.2rem 1.25rem 4rem; }
+  header { border-bottom:1px solid var(--line); padding-bottom:1.1rem; margin-bottom:1.6rem; }
+  .brand { font-weight:700; letter-spacing:.14em; font-size:.86rem; color:var(--accent); }
+  h1 { font-size:1.7rem; line-height:1.25; margin:.5rem 0 .3rem; }
+  h2 { font-size:1.12rem; margin:2.1rem 0 .5rem; }
+  p, li { color:var(--ink); }
+  .dim { color:var(--dim); font-size:.92rem; }
+  a { color:var(--accent); }
+  ul { padding-left:1.15rem; }
+  footer { margin-top:3rem; padding-top:1.1rem; border-top:1px solid var(--line); }
+  code { background:rgba(127,127,127,.14); padding:.1rem .32rem; border-radius:.28rem; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand">SITEBAHI</div>
+  <h1>Support</h1>
+  <p class="dim">Email <a href="mailto:support@sitebahi.app">support@sitebahi.app</a> — please say which
+     device (Android, iPhone or Windows) and what you were doing.</p>
+</header>
+
+<h2>Signing in asks for a mobile number. Where is the OTP?</h2>
+<p>There is none. SITEBAHI keeps every rupee on your own device, so the number
+   names your ledger rather than proving who you are — no SMS is sent and nothing
+   is checked over the internet. Any Indian 10-digit number works, and the same
+   number always opens the same ledger on that device.</p>
+<p>To stop someone else opening the app, set a PIN at
+   <em>Settings &#9656; Your account &#9656; App lock</em>. That PIN is the real
+   lock; it is stored only as a one-way fingerprint and cannot be recovered, so
+   write it down.</p>
+
+<h2>Does it work without internet?</h2>
+<p>Entirely. Every screen, every calculator, every report and every PDF works
+   with the network off. Nothing syncs, so nothing waits for a signal.</p>
+
+<h2>I changed phones. How do I move my data?</h2>
+<p><em>Settings &#9656; Your data &#9656; Back up now</em> writes one file. Copy
+   it across however you like, then <em>Restore from a backup</em> on the new
+   device. Because there is no server, this is the only way data moves — which is
+   also why it cannot be read in transit by anyone.</p>
+
+<h2>How do I delete everything?</h2>
+<p><em>Profile &#9656; Account &#9656; Delete my account</em> erases the account
+   and every site, day, entry, bill, payment and attachment belonging to it from
+   the device, immediately. Uninstalling removes the database file too.
+   See <a href="privacy.html#delete">the policy</a>.</p>
+
+<h2>Is there a subscription?</h2>
+<p>Not in the Google Play or App Store editions: every feature is included and
+   there is nothing to buy inside the app.</p>
+
+<h2>A calculator gave a number I did not expect</h2>
+<p>Every calculator shows the formula and the assumptions it used underneath the
+   result. Send that screen with your own working and it gets checked properly —
+   site arithmetic is the part of this app that has to be right.</p>
+
+<footer class="dim">
+  <p><a href="index.html">Home</a> &middot; <a href="privacy.html">Privacy</a>
+     &middot; <a href="support.html">Support</a></p>
+  <p>SITEBAHI &middot; support@sitebahi.app</p>
+</footer>
+</main>
+</body>
+</html>

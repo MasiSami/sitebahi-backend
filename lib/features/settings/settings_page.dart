@@ -7,7 +7,9 @@
 ///    every future calculation, never a past one.
 ///  * **Backup** is a real SQLite snapshot, not a settings dump. Restore
 ///    replaces the live ledger, so it is gated behind a typed confirmation.
-///  * **Sign-in** shows the signed-in account and nothing about anybody else.
+///  * **Your account** shows the signed-in account, nothing about anybody else,
+///    and the app-lock PIN. It replaced a "Sign-in" block whose only control was
+///    an OTP-delivery picker for an OTP that was never verified.
 ///
 /// There is deliberately no "Payment setup" block. Where subscription money
 /// lands is publisher config compiled into the build ([PaySetup.publisher]) —
@@ -26,6 +28,7 @@ import '../../app/state.dart';
 import '../../core/config.dart';
 import '../../core/format.dart';
 import '../../core/theme.dart';
+import '../../features/auth/app_lock.dart';
 import '../../services/backup.dart';
 import '../../services/payments.dart';
 import '../../ui/widgets.dart';
@@ -59,11 +62,21 @@ class SettingsPage extends StatelessWidget {
                 Gap.l,
 
                 const SectionTitle('More', icon: Icons.more_horiz_rounded, padding: EdgeInsets.only(bottom: 8)),
+                // No price row in a store build: it has no paid tier at all, so
+                // "Upgrade to Pro" would be an offer with nothing behind it.
+                if (!AppConfig.isStoreBuild)
+                  _Row(
+                    icon: Icons.workspace_premium_outlined,
+                    title: app.isPro ? 'Your Pro plan' : 'Upgrade to Pro',
+                    value: app.isPro
+                        ? '${app.subscription?.daysLeft ?? 0} days left'
+                        : Fmt.money(AppConfig.proMonthlyPaise),
+                    onTap: () => Navigator.pushNamed(context, Routes.plans),
+                  ),
                 _Row(
-                  icon: Icons.workspace_premium_outlined,
-                  title: app.isPro ? 'Your Pro plan' : 'Upgrade to Pro',
-                  value: app.isPro ? '${app.subscription?.daysLeft ?? 0} days left' : Fmt.money(AppConfig.proMonthlyPaise),
-                  onTap: () => Navigator.pushNamed(context, Routes.plans),
+                  icon: Icons.privacy_tip_outlined,
+                  title: 'Privacy policy',
+                  onTap: () => Navigator.pushNamed(context, Routes.privacy),
                 ),
                 _Row(
                   icon: Icons.info_outline_rounded,
@@ -465,58 +478,41 @@ class _Defaults extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// sign-in
+// account and app lock
 // ---------------------------------------------------------------------------
 
+/// Who is signed in, and the PIN that stands in front of the ledger.
+///
+/// There is no "OTP delivery" picker here any more. It offered Demo (a code
+/// derived from the phone number and printed on the sign-in screen) or Firebase
+/// (never implemented), so both settings verified precisely nothing and the
+/// choice was between two kinds of theatre. The app lock below is the control
+/// that actually keeps somebody else out of the ledger, so it is the one that
+/// gets the row.
 class _SignIn extends StatelessWidget {
   const _SignIn();
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
-    final demo = app.pref(SKey.otpMode, 'demo') != 'firebase';
     final u = app.user;
+    final locked = app.lockEnabled;
 
     return _Block(
-      title: 'Sign-in',
+      title: 'Your account',
       icon: Icons.verified_user_outlined,
       footer: Text(
-        demo
-            ? 'Demo OTP works with no internet and no SMS bill: the code is derived '
-                'from the phone number itself and shown on the sign-in screen. Good '
-                'for using and testing the app. Switch to Firebase once you add '
-                'google-services.json and an iOS plist, and real SMS takes over.'
-            : 'Firebase mode sends a real SMS. If the credentials are missing the '
-                'sign-in screen will say so rather than let anyone in.',
+        locked
+            ? 'The PIN is asked for every time ${AppConfig.appName} opens, and again if '
+                'the app has been in the background for more than 30 seconds. It is a '
+                'lock on the app, not encryption of the file — keep the device locked '
+                'too. Forgetting it cannot be undone from inside the app, so keep a '
+                'backup.'
+            : 'Signing in needs only your mobile number: nothing is sent to us and no '
+                'SMS is sent to you, because ${AppConfig.appName} has no server. Set a '
+                'PIN if the device is ever in somebody else\'s hands.',
       ),
       children: [
-        _Row(
-          icon: Icons.sms_outlined,
-          title: 'OTP delivery',
-          subtitle: demo ? 'Offline demo code' : 'Real SMS via Firebase',
-          value: demo ? 'Demo' : 'Firebase',
-          onTap: () async {
-            final pick = await showActionSheet<String>(
-              context,
-              title: 'OTP delivery',
-              actions: const [
-                SheetAction(
-                  value: 'demo',
-                  label: 'Demo code',
-                  icon: Icons.wifi_off_rounded,
-                  note: 'No internet needed, no SMS cost',
-                ),
-                SheetAction(
-                  value: 'firebase',
-                  label: 'Real SMS',
-                  icon: Icons.cell_tower_rounded,
-                  note: 'Needs Firebase credentials in the build',
-                ),
-              ],
-            );
-            if (pick != null) await app.setPref(SKey.otpMode, pick);
-          },
-        ),
         if (u != null)
           _Row(
             icon: u.phone != null ? Icons.smartphone_rounded : Icons.mail_outline_rounded,
@@ -525,6 +521,18 @@ class _SignIn extends StatelessWidget {
             value: u.phone != null ? '+91 ${u.phone}' : u.email,
             onTap: () => Navigator.pushNamed(context, Routes.profile),
           ),
+        _Row(
+          icon: locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+          title: 'App lock',
+          subtitle: locked ? '6-digit PIN on every launch' : 'Anyone holding this device can open it',
+          value: locked ? 'On' : 'Off',
+          tone: locked ? AppColor.success : null,
+          onTap: () async {
+            final changed = await showAppLockSheet(context);
+            if (!changed || !context.mounted) return;
+            showSnack(context, app.lockEnabled ? 'App lock is on.' : 'App lock is off.');
+          },
+        ),
       ],
     );
   }

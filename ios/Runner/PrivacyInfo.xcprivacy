@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- SITEBAHI's privacy manifest.
+
+	     Two separate questions live in this file and they are easy to conflate:
+
+	     1. What data leaves the device (NSPrivacyCollectedDataTypes). Nothing.
+	        The name, mobile number, sites, wages, bills and payments are written
+	        to a SQLite file inside the app container and are never uploaded —
+	        there is no SITEBAHI server. Apple's definition of "collect" is
+	        transmission off the device for access beyond the immediate request,
+	        so an app that transmits nothing declares nothing here, even though it
+	        stores plenty. The App Store edition also carries no payment flow at
+	        all (see AppConfig.store), so not even a payment gateway is contacted.
+
+	     2. Which required-reason APIs the binary calls (NSPrivacyAccessedAPI-
+	        Types). These have to be declared even when no data is collected,
+	        because the check is on the API, not on the data. Each entry below
+	        names the real caller.
+	-->
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<!-- dart:io File.lastModified / stat, used when listing the backup
+			     files and the site attachments the user has saved, and by
+			     path_provider resolving the container directories. All of it is
+			     inside this app's own container. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- shared_preferences is NSUserDefaults, read and written only by
+			     SITEBAHI itself — no app group, no shared container. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- Checked before writing a backup archive or copying a photo into
+			     the attachment store, so that a full disk produces a clear
+			     message instead of a half-written file. That write is always
+			     something the user just asked for. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>E174.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

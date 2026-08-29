@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Export options for the App Store build.
+
+	     Used by scripts/build_ios.sh as the value of flutter's
+	     `export-options-plist` flag, which passes it straight to
+	     `xcodebuild -exportArchive`.
+
+	     Why this file exists rather than the simpler `export-method app-store`
+	     flag: the flag's spelling changed with Xcode 16 (`app-store` became
+	     `app-store-connect`), so a build that worked on one runner started
+	     failing on another. A plist is read by every version and lets the two
+	     symbol-upload choices below be stated explicitly instead of inherited.
+
+	     There is deliberately no `teamID` key. The team id is a private
+	     identifier and would go stale the moment the account changes; Xcode and
+	     `xcode-project use-profiles` on CI both supply it from the installed
+	     profile. Adding it here would also make the repo unbuildable by anyone
+	     else without editing a tracked file. -->
+
+	<key>method</key>
+	<string>app-store</string>
+
+	<!-- Let Xcode pick the distribution certificate and App Store profile that
+	     match the bundle id. Manual signing here would pin a profile UUID that
+	     expires in a year and takes the build down with it. -->
+	<key>signingStyle</key>
+	<string>automatic</string>
+
+	<!-- Send the dSYMs. Without them a crash report from a real user is a list
+	     of hex addresses; with them App Store Connect ▸ Crashes shows the Dart
+	     and Objective-C frames by name. They are debug symbols, not user data,
+	     and nothing about the user is in them. -->
+	<key>uploadSymbols</key>
+	<true/>
+
+	<!-- Do not let the export step turn on bitcode. Apple stopped accepting
+	     bitcode in 2022 and Flutter never supported it; leaving it unset has
+	     produced "Invalid Bundle" on some Xcode versions, so it is stated. -->
+	<key>uploadBitcode</key>
+	<false/>
+
+	<!-- Strip Swift standard libraries from the bundle: the App Store provides
+	     them, and shipping a copy inflates the download for no benefit. -->
+	<key>stripSwiftSymbols</key>
+	<true/>
+
+	<!-- Distribution goes through App Store Connect, not a hosted manifest, so
+	     no thinning and no on-demand resources. `<none>` keeps a single
+	     universal binary, which is what an App Store upload expects. -->
+	<key>thinning</key>
+	<string>&lt;none&gt;</string>
+
+	<!-- Do not let the export process decide to distribute on its own. The
+	     upload is a separate, deliberate step in scripts/build_ios.sh, gated on
+	     an App Store Connect API key actually being present. -->
+	<key>destination</key>
+	<string>export</string>
+
+	<!-- Manage the version and build number by hand (pubspec.yaml, and
+	     SITEBAHI_BUILD_NUMBER on CI). If Xcode incremented it silently, the
+	     number in the App Store would stop matching the number in the repo and
+	     a crash report could not be traced back to a commit. -->
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>

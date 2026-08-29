@@ -15,6 +15,43 @@ class AppConfig {
   static const appTagline = 'Know Every Site. Control Every Rupee.';
   static const appVersion = '1.0.0';
 
+  // ---- which storefront this binary is for ---------------------------------
+  //
+  // `direct`   sideloaded APK, Windows installer, portable folder. Sold by the
+  //            publisher, so it carries the paid tier and the UPI checkout.
+  // `play`     Google Play. `appstore` Apple App Store.
+  //
+  // Both stores require that anything unlocked inside the app is bought through
+  // their own billing (Play Billing / StoreKit), and neither permits an app to
+  // take payment for it another way or point the user at one. SITEBAHI has no
+  // store billing integration yet, so a store build carries no paid tier at
+  // all: every feature is on, there is no price anywhere, and the checkout
+  // screens are unreachable. That is compliant and honest, where shipping a UPI
+  // paywall to either store would be rejected.
+  //
+  //   flutter build appbundle --release --dart-define=SITEBAHI_STORE=play
+  //   flutter build ipa       --release --dart-define=SITEBAHI_STORE=appstore
+  static const store =
+      String.fromEnvironment('SITEBAHI_STORE', defaultValue: 'direct');
+
+  /// True for a build headed to Google Play or the App Store.
+  static bool get isStoreBuild => store == 'play' || store == 'appstore';
+
+  // ---- links the stores require --------------------------------------------
+  //
+  // Both consoles insist on a reachable privacy-policy URL before a listing can
+  // be submitted, and Apple wants a support URL too. The same text is also
+  // rendered inside the app (Settings ▸ About ▸ Privacy) so it is readable with
+  // no internet, which is the state this app is usually in.
+  static const privacyPolicyUrl = String.fromEnvironment(
+    'SITEBAHI_PRIVACY_URL',
+    defaultValue: 'https://sitebahi.github.io/privacy.html',
+  );
+  static const supportEmail = String.fromEnvironment(
+    'SITEBAHI_SUPPORT_EMAIL',
+    defaultValue: 'support@sitebahi.app',
+  );
+
   // ---- pricing -------------------------------------------------------------
   /// ₹3,999 per month, stored in paise.
   static const proMonthlyPaise = 399900;
@@ -97,7 +134,23 @@ class SKey {
   // destination is publisher config and lives in the binary — see AppConfig and
   // PaySetup.publisher(). Do not reintroduce it as a setting.
 
-  static const otpMode = 'otp_mode'; // demo | firebase
+  // ---- app lock ------------------------------------------------------------
+  //
+  // There is no OTP key here and no sign-in provider key. An earlier build shipped
+  // a `demo` OTP that derived the code from the phone number and printed it on
+  // screen, with a `firebase` mode that was never implemented. Nothing verified
+  // anything, so the six digits were theatre. It is gone: an account is created
+  // against a mobile number, and the thing that actually keeps another pair of
+  // hands out of the ledger is the app lock below.
+  //
+  // `appLockHash` is a PBKDF2-HMAC-SHA256 digest of the PIN; empty means the lock
+  // is off. `appLockFails` and `appLockUntil` implement the lockout that makes a
+  // 6-digit PIN worth having — without them it is 10^6 guesses at machine speed.
+  static const appLockHash = 'app_lock_hash';
+  static const appLockSalt = 'app_lock_salt';
+  static const appLockFails = 'app_lock_fails';
+  static const appLockUntil = 'app_lock_until';
+
   static const lastBackupAt = 'last_backup_at';
   static const gstDefaultPercent = 'gst_default_percent';
   static const retentionDefaultPercent = 'retention_default_percent';
@@ -113,6 +166,16 @@ class Entitlements {
 
   const Entitlements.free() : isPro = false, siteLimit = AppConfig.freeSiteLimit;
   const Entitlements.pro() : isPro = true, siteLimit = 1 << 30;
+
+  /// What to start from before a subscription has been read, and what a
+  /// signed-out user gets.
+  ///
+  /// A store build has no paid tier — see [AppConfig.store] — so nothing in it
+  /// is ever locked. Deriving that here rather than at each of the fifteen
+  /// `entitlements.something` call sites is what keeps the two builds from
+  /// drifting apart.
+  static Entitlements get initial =>
+      AppConfig.isStoreBuild ? const Entitlements.pro() : const Entitlements.free();
 
   bool canAddSite(int currentLiveSites) => isPro || currentLiveSites < siteLimit;
 

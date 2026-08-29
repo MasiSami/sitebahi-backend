@@ -19,6 +19,7 @@ import '../core/theme.dart';
 import '../calc/catalog.dart';
 import '../data/account_repo.dart';
 import '../features/alerts/alerts_page.dart';
+import '../features/auth/app_lock.dart';
 import '../features/auth/auth_page.dart';
 import '../features/billing/checkout_page.dart';
 import '../features/billing/plans_page.dart';
@@ -38,6 +39,7 @@ import '../features/profile/profile_page.dart';
 import '../features/reports/reports_page.dart';
 import '../features/reports/site_report_page.dart';
 import '../features/settings/about_page.dart';
+import '../features/settings/privacy_page.dart';
 import '../features/settings/recycle_bin_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/sites/attendance_page.dart';
@@ -157,9 +159,17 @@ Route<dynamic>? _onGenerateRoute(RouteSettings s) {
       return page(const CalcHistoryPage());
 
     // ---- money -----------------------------------------------------------
+    //
+    // Unreachable in a Play or App Store build. Both stores require that
+    // anything unlocked inside an app is sold through their own billing, so the
+    // store editions carry no paid tier at all — see AppConfig.store. The rows
+    // that lead here are hidden in that build, and this guard is the second
+    // lock on the same door: a stale `pushNamed` from anywhere, now or later,
+    // lands on the "everything is included" screen instead of on a price.
     case Routes.plans:
-      return page(const PlansPage());
+      return AppConfig.isStoreBuild ? page(const _AllIncluded()) : page(const PlansPage());
     case Routes.checkout:
+      if (AppConfig.isStoreBuild) return page(const _AllIncluded());
       // Checkout cannot be reached without a quote — the price is never
       // recomputed on this screen, it is carried in.
       if (args is! PaymentQuote) return _bad(s, 'payment');
@@ -178,6 +188,8 @@ Route<dynamic>? _onGenerateRoute(RouteSettings s) {
       return page(const RecycleBinPage());
     case Routes.about:
       return page(const AboutPage());
+    case Routes.privacy:
+      return page(const PrivacyPage());
   }
   return null;
 }
@@ -233,6 +245,30 @@ class _NotFound extends StatelessWidget {
       );
 }
 
+/// What a store build shows where the paywall would be.
+///
+/// It should never be reached — every row that led to Plans is hidden when
+/// [AppConfig.isStoreBuild] — but "should never" is not "cannot", and a dead
+/// route that quietly showed a ₹3,999 price in a build with no way to pay it
+/// would be both confusing and a listing violation.
+class _AllIncluded extends StatelessWidget {
+  const _AllIncluded();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Your plan')),
+        body: EmptyState(
+          icon: Icons.all_inclusive_rounded,
+          title: 'Everything is included',
+          message: 'This edition of ${AppConfig.appName} has no paid tier. Every feature, '
+              'every calculator and any number of sites are already on, and there is '
+              'nothing to buy.',
+          actionLabel: 'Back to work',
+          onAction: () => Navigator.maybePop(context),
+        ),
+      );
+}
+
 // ---------------------------------------------------------------------------
 // boot gate
 // ---------------------------------------------------------------------------
@@ -244,13 +280,42 @@ class _Gate extends StatefulWidget {
   State<_Gate> createState() => _GateState();
 }
 
-class _GateState extends State<_Gate> {
+class _GateState extends State<_Gate> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final app = context.read<AppState>();
     if (app.stage == BootStage.cold) {
       WidgetsBinding.instance.addPostFrameCallback((_) => app.boot());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Re-locks a backgrounded app, after the grace period in
+  /// [AppState.lockGrace].
+  ///
+  /// `inactive` is deliberately not one of the states that counts: it fires for
+  /// a permission dialog, a notification shade pull and, on Windows, for merely
+  /// clicking another window. Treating it as "gone away" would re-lock the app
+  /// while the user is still looking at it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final app = context.read<AppState>();
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        app.onBackground();
+      case AppLifecycleState.resumed:
+        app.onForeground();
+      case AppLifecycleState.inactive:
+        break;
     }
   }
 
@@ -267,11 +332,18 @@ class _GateState extends State<_Gate> {
             onRetry: app.boot,
           ),
         ),
-      BootStage.ready => switch (app.landing) {
-          Landing.auth => const AuthPage(),
-          Landing.onboarding => const OnboardingPage(),
-          Landing.home => const AppShell(),
-        },
+      // The lock comes before the landing decision, and before the signed-in
+      // check, on purpose. The PIN belongs to the install, not to an account:
+      // if it only guarded a signed-in session then signing out — which leaves
+      // every row in the database untouched — would be the lock's own bypass,
+      // since signing back in needs nothing but the mobile number.
+      BootStage.ready => app.locked
+          ? const AppLockScreen()
+          : switch (app.landing) {
+              Landing.auth => const AuthPage(),
+              Landing.onboarding => const OnboardingPage(),
+              Landing.home => const AppShell(),
+            },
     };
   }
 }

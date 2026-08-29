@@ -44,7 +44,7 @@ class AppState extends ChangeNotifier {
   // ---- identity -----------------------------------------------------------
   UserAccount? user;
   Subscription? subscription;
-  Entitlements entitlements = const Entitlements.free();
+  Entitlements entitlements = Entitlements.initial;
 
   bool get signedIn => user != null;
   bool get isPro => entitlements.isPro;
@@ -160,6 +160,7 @@ class AppState extends ChangeNotifier {
     try {
       await AppDb.instance.open();
       await _loadPrefs();
+      locked = lockEnabled;
       await _loadIdentity();
       if (signedIn) {
         await refreshSites();
@@ -191,7 +192,7 @@ class AppState extends ChangeNotifier {
     final u = user;
     if (u == null) {
       subscription = null;
-      entitlements = const Entitlements.free();
+      entitlements = Entitlements.initial;
       return;
     }
     subscription = await accounts.ensureSubscription(u.id);
@@ -238,17 +239,16 @@ class AppState extends ChangeNotifier {
   // auth
   // =========================================================================
 
-  Future<AuthResult> signInWithPhone({required String phone, required String otp, String name = ''}) async {
+  /// Creates or resumes the account that owns [phone].
+  ///
+  /// There is no code to type. SITEBAHI keeps every rupee on this device, so
+  /// the mobile number is a name for the ledger, not a credential — an earlier
+  /// build sent no SMS and printed the "OTP" on the same screen, which verified
+  /// nothing and only taught the user that the step was theatre. What actually
+  /// keeps another pair of hands out is the app lock further down this file.
+  Future<AuthResult> signInWithPhone({required String phone, String name = ''}) async {
     if (!AccountRepo.validPhone(phone)) return const AuthResult.fail(AuthFailure.invalidPhone);
-    final expected = AccountRepo.demoOtpFor(phone);
-    if (otp.trim() != expected) return const AuthResult.fail(AuthFailure.invalidOtp, 'Wrong OTP. Try again.');
     final r = await accounts.upsertUser(phone: phone, name: name, provider: 'phone');
-    if (r.ok) await _afterSignIn();
-    return r;
-  }
-
-  Future<AuthResult> signInWithGoogle({required String email, String name = '', String? avatarPath}) async {
-    final r = await accounts.upsertUser(email: email, name: name, provider: 'google', avatarPath: avatarPath);
     if (r.ok) await _afterSignIn();
     return r;
   }
@@ -294,7 +294,7 @@ class AppState extends ChangeNotifier {
     await accounts.signOut();
     user = null;
     subscription = null;
-    entitlements = const Entitlements.free();
+    entitlements = Entitlements.initial;
     _sites = const [];
     _totals = const {};
     _rates = const [];
@@ -311,6 +311,85 @@ class AppState extends ChangeNotifier {
     if (u == null) return;
     await accounts.deleteAccount(u.id);
     await signOut();
+  }
+
+  // =========================================================================
+  // app lock
+  // =========================================================================
+  //
+  // [locked] is the flag the router honours. It starts true whenever a PIN is
+  // set, so the ledger is never briefly on screen between boot finishing and
+  // the lock screen being pushed. It is a gate on the screen and not encryption
+  // — the note above the app-lock section of AccountRepo says why, and the UI
+  // repeats it rather than implying a promise the file format cannot keep.
+
+  bool locked = false;
+
+  bool get lockEnabled => (prefs[SKey.appLockHash] ?? '').isNotEmpty;
+
+  /// When the app last went to the background. See [onForeground].
+  int? _leftAt;
+
+  void unlock() {
+    locked = false;
+    notifyListeners();
+  }
+
+  /// How long the app may sit in the background before it re-locks.
+  ///
+  /// Not zero, on purpose. Taking a bill photo, picking a file, answering a call
+  /// mid-entry — all of those background the app on Android, and a lock screen
+  /// on the way back from each one would have the user turning the lock off
+  /// within a day. Thirty seconds covers the round trip and still closes the
+  /// ledger on a phone that has been put down.
+  static const lockGrace = Duration(seconds: 30);
+
+  void onBackground() => _leftAt = nowMs();
+
+  void onForeground() {
+    final left = _leftAt;
+    _leftAt = null;
+    if (!lockEnabled || locked || left == null) return;
+    if (nowMs() - left < lockGrace.inMilliseconds) return;
+    locked = true;
+    notifyListeners();
+  }
+
+  Future<void> setAppLockPin(String pin) async {
+    await accounts.setPin(pin);
+    await _loadPrefs();
+    locked = false;
+    notifyListeners();
+  }
+
+  Future<void> clearAppLockPin() async {
+    await accounts.clearPin();
+    await _loadPrefs();
+    locked = false;
+    notifyListeners();
+  }
+
+  Future<PinCheck> tryUnlock(String pin) async {
+    final r = await accounts.checkPin(pin);
+    if (r.ok) {
+      locked = false;
+      notifyListeners();
+    }
+    return r;
+  }
+
+  /// The only way past a forgotten PIN: erase this device's SITEBAHI data.
+  ///
+  /// There is deliberately no gentler escape. A "forgot PIN, just sign me out"
+  /// button would be the lock's own bypass — the ledger stays in the database
+  /// either way, and signing back in needs only the mobile number, which
+  /// whoever is holding the phone can usually guess. Since the PIN is stored as
+  /// a one-way digest and there is no server to reset it against, forgetting it
+  /// is the same as having uninstalled the app, and the UI says exactly that
+  /// while pointing at Backup.
+  Future<void> forgetPinAndErase() async {
+    await clearAppLockPin();
+    await deleteAccount();
   }
 
   // =========================================================================
