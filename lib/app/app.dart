@@ -18,6 +18,7 @@ import '../core/config.dart';
 import '../core/theme.dart';
 import '../calc/catalog.dart';
 import '../data/account_repo.dart';
+import '../features/admin/master_admin.dart';
 import '../features/alerts/alerts_page.dart';
 import '../features/auth/app_lock.dart';
 import '../features/auth/auth_page.dart';
@@ -190,6 +191,8 @@ Route<dynamic>? _onGenerateRoute(RouteSettings s) {
       return page(const AboutPage());
     case Routes.privacy:
       return page(const PrivacyPage());
+    case Routes.admin:
+      return page(const MasterAdminPage());
   }
   return null;
 }

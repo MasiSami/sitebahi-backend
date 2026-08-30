@@ -61,6 +61,35 @@ class AppConfig {
     defaultValue: '+91 93271 98035',
   );
 
+  // ---- the owner's list ----------------------------------------------------
+  //
+  // Where a device posts the handful of events the owner is allowed to see — a
+  // sign-up, a sign-in, a payment claim, an activation. Nothing out of anybody's
+  // ledger. See lib/services/cloud_ledger.dart for what is sent and
+  // docs/OWNER-BACKEND.md for the endpoint that receives it.
+  //
+  //   flutter build apk --release \
+  //     --dart-define=SITEBAHI_EVENTS_URL=https://script.google.com/macros/s/AKfy.../exec
+  //
+  // Empty by default, and an empty value is not a broken build: the events queue
+  // on the device and Master admin shows that device's own history. Only an
+  // https URL is accepted — these events name people and say what they paid.
+  static const eventsUrl = String.fromEnvironment('SITEBAHI_EVENTS_URL', defaultValue: '');
+
+  /// The one secret behind activation codes, coupons, reset codes, and the
+  /// signature on an uploaded event. Held here so there is one definition of the
+  /// default to compare against; the four users of it keep themselves apart with
+  /// their own prefixes inside the signed message rather than with four secrets.
+  static const activationSecret = String.fromEnvironment(
+    'SITEBAHI_ACTIVATION_SECRET',
+    defaultValue: 'sitebahi-offline-activation-v1',
+  );
+
+  /// True when a real secret was compiled in. Minting anything with the public
+  /// default is refused, because a code any reader of the source can also mint is
+  /// not a code.
+  static bool get hasPrivateSecret => activationSecret != 'sitebahi-offline-activation-v1';
+
   // ---- pricing -------------------------------------------------------------
   /// ₹3,999 per month, stored in paise.
   static const proMonthlyPaise = 399900;
@@ -161,6 +190,17 @@ class SKey {
   static const appLockUntil = 'app_lock_until';
 
   static const lastBackupAt = 'last_backup_at';
+
+  /// The owner's read key for Master admin, on the owner's own device only.
+  ///
+  /// It is stored so it does not have to be typed every time the screen is
+  /// opened, and it is worth being clear about what that costs: anybody who can
+  /// get past the app lock on the owner's device can read the list. It buys
+  /// nothing to make the owner retype a long key while a customer is waiting on
+  /// the phone, and the key grants reading and nothing else — it cannot change a
+  /// subscription, mint a code, or touch anybody's ledger.
+  static const ownerKey = 'owner_read_key';
+
   static const gstDefaultPercent = 'gst_default_percent';
   static const retentionDefaultPercent = 'retention_default_percent';
 }

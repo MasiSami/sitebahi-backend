@@ -248,7 +248,11 @@ class AccountRepo {
       // the owner's copy, and it is the only reason they can answer "is anyone
       // actually using it?" — see lib/services/cloud_ledger.dart.
       await CloudLedger.record(CloudEventKind.login,
-          accountId: merged.id, phone: merged.phone, extra: {'via': provider});
+          accountId: merged.id,
+          phone: merged.phone,
+          email: merged.email,
+          name: merged.name,
+          extra: {'via': provider});
       return AuthResult.ok(merged);
     }
 
@@ -269,7 +273,11 @@ class AccountRepo {
     await _settings.set(SKey.activeUserId, user.id);
     await ensureSubscription(user.id);
     await CloudLedger.record(CloudEventKind.signup,
-        accountId: user.id, phone: user.phone, extra: {'via': provider});
+        accountId: user.id,
+        phone: user.phone,
+        email: user.email,
+        name: user.name,
+        extra: {'via': provider});
     return AuthResult.ok(user);
   }
 
@@ -277,6 +285,22 @@ class AccountRepo {
     await _d.update('users', u.toMap(), where: 'id = ?', whereArgs: [u.id]);
     await writeAudit(_d, userId: u.id, action: 'profile.update');
   }
+
+  /// Records one owner-visible event about [u].
+  ///
+  /// Every event goes through here so that the identity attached to it is decided
+  /// in one place. The owner's list is only useful if a row can be matched to a
+  /// person who writes in saying they paid, and getting that wrong on one call
+  /// site out of a dozen is exactly how a list ends up with anonymous rows in it.
+  Future<void> _emit(CloudEventKind kind, UserAccount? u,
+          {required String accountId, Map<String, Object?> extra = const {}}) =>
+      CloudLedger.record(kind,
+          accountId: accountId, phone: u?.phone, email: u?.email, name: u?.name, extra: extra);
+
+  /// The same thing when only the id is to hand.
+  Future<void> _emitId(CloudEventKind kind, String userId,
+          {Map<String, Object?> extra = const {}}) async =>
+      _emit(kind, await byId(userId), accountId: userId, extra: extra);
 
   Future<void> markOnboarded(String userId) =>
       _d.update('users', {'onboarded': 1}, where: 'id = ?', whereArgs: [userId]);
@@ -290,9 +314,9 @@ class AccountRepo {
 
   /// Wipes the account and every row it owns. Used by "Delete my account".
   Future<void> deleteAccount(String userId) async {
-    // Read before the delete: the tombstone below needs the number, and in one
-    // more statement there will be no row to read it from.
-    final phone = (await byId(userId))?.phone;
+    // Read before the delete: the tombstone below needs to say whose account is
+    // gone, and in one more statement there will be no row to read it from.
+    final gone = await byId(userId);
     await _d.transaction((tx) async {
       await tx.delete('coupon_redemptions', where: 'user_id = ?', whereArgs: [userId]);
       await tx.delete('payments', where: 'user_id = ?', whereArgs: [userId]);
@@ -303,7 +327,7 @@ class AccountRepo {
     // uploads the history it is deleting is not a deletion. What replaces it is
     // a single tombstone, which is what lets the owner's copy be purged too.
     await CloudLedger.forget(userId);
-    await CloudLedger.record(CloudEventKind.accountDeleted, accountId: userId, phone: phone);
+    await _emit(CloudEventKind.accountDeleted, gone, accountId: userId);
     await _settings.set(SKey.activeUserId, '');
   }
 
@@ -410,7 +434,11 @@ class AccountRepo {
     // The owner's copy. Without this line the owner cannot answer "is anyone
     // actually using it?" — see lib/services/cloud_ledger.dart.
     await CloudLedger.record(CloudEventKind.signup,
-        accountId: user.id, phone: user.phone, extra: {'via': 'email'});
+        accountId: user.id,
+        phone: user.phone,
+        email: user.email,
+        name: user.name,
+        extra: {'via': 'email'});
     return AuthResult.ok(user);
   }
 
@@ -463,8 +491,7 @@ class AccountRepo {
     await writeAudit(_d, userId: id, action: 'auth.login', detail: 'email');
     await ensureSubscription(id);
     final user = (await byId(id))!;
-    await CloudLedger.record(CloudEventKind.login,
-        accountId: id, phone: user.phone, extra: {'via': 'email'});
+    await _emit(CloudEventKind.login, user, accountId: id, extra: {'via': 'email'});
     return AuthResult.ok(user);
   }
 
@@ -616,8 +643,7 @@ class AccountRepo {
     await _settings.set(SKey.activeUserId, userId);
     await writeAudit(_d, userId: userId, action: 'auth.passwordReset', detail: via);
     final u = await byId(userId);
-    await CloudLedger.record(CloudEventKind.login,
-        accountId: userId, phone: u?.phone, extra: {'via': 'reset-$via'});
+    await _emit(CloudEventKind.login, u, accountId: userId, extra: {'via': 'reset-$via'});
   }
 
   // ----- app lock ----------------------------------------------------------
@@ -816,15 +842,12 @@ class AccountRepo {
     // The owner's copy. `months` and the expiry go with it because "who is Pro"
     // is a useless answer without "until when" — that is the difference between
     // a renewal reminder they can send and a guess.
-    await CloudLedger.record(CloudEventKind.proActivated,
-        accountId: userId,
-        phone: (await byId(userId))?.phone,
-        extra: {
-          'source': source,
-          'months': months,
-          'until': expires.millisecondsSinceEpoch,
-          if (paymentId != null) 'payment': paymentId,
-        });
+    await _emitId(CloudEventKind.proActivated, userId, extra: {
+      'source': source,
+      'months': months,
+      'until': expires.millisecondsSinceEpoch,
+      if (paymentId != null) 'payment': paymentId,
+    });
     return (await subscription(userId));
   }
 
@@ -853,9 +876,7 @@ class AccountRepo {
     );
     await _settings.set('${SKey.trialUsed}_$userId', '1');
     await writeAudit(_d, userId: userId, action: 'subscription.trial', detail: '${AppConfig.trialDays} days');
-    await CloudLedger.record(CloudEventKind.trialStarted,
-        accountId: userId,
-        phone: (await byId(userId))?.phone,
+    await _emitId(CloudEventKind.trialStarted, userId,
         extra: {'days': AppConfig.trialDays, 'until': expires.millisecondsSinceEpoch});
     return (ok: true, message: '${AppConfig.trialDays}-day Pro trial started.');
   }
@@ -1164,15 +1185,12 @@ class AccountRepo {
     // along because it is what the owner searches their bank statement for.
     final pay = await payment(paymentId);
     if (pay != null) {
-      await CloudLedger.record(CloudEventKind.paymentClaimed,
-          accountId: pay.userId,
-          phone: (await byId(pay.userId))?.phone,
-          extra: {
-            'payment': paymentId,
-            'utr': clean,
-            'months': pay.months,
-            'paise': pay.payablePaise,
-          });
+      await _emitId(CloudEventKind.paymentClaimed, pay.userId, extra: {
+        'payment': paymentId,
+        'utr': clean,
+        'months': pay.months,
+        'paise': pay.payablePaise,
+      });
     }
     return (ok: true, message: 'UTR recorded.');
   }
@@ -1209,16 +1227,13 @@ class AccountRepo {
     // just queued: one says the plan turned on, this one says the money was
     // real. They come apart when a trial or a courtesy grant is what turned Pro
     // on, and the owner's books care about the difference.
-    await CloudLedger.record(CloudEventKind.paymentConfirmed,
-        accountId: p.userId,
-        phone: (await byId(p.userId))?.phone,
-        extra: {
-          'payment': paymentId,
-          'paise': p.payablePaise,
-          'months': p.months,
-          if (p.utr != null) 'utr': p.utr,
-          if (p.couponCode != null) 'coupon': p.couponCode,
-        });
+    await _emitId(CloudEventKind.paymentConfirmed, p.userId, extra: {
+      'payment': paymentId,
+      'paise': p.payablePaise,
+      'months': p.months,
+      if (p.utr != null) 'utr': p.utr,
+      if (p.couponCode != null) 'coupon': p.couponCode,
+    });
     return (ok: true, message: 'Pro activated.');
   }
 

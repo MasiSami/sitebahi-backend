@@ -12,7 +12,9 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sitebahi/core/db.dart';
+import 'package:sitebahi/core/models.dart';
 import 'package:sitebahi/data/account_repo.dart';
+import 'package:sitebahi/data/site_repo.dart';
 import 'package:sitebahi/services/cloud_ledger.dart';
 
 import 'helpers.dart';
@@ -176,9 +178,16 @@ void main() {
     /// Every key any event is allowed to carry. Adding a field to an event
     /// means adding it here, on purpose, with a reason — which is the point.
     /// Nothing in this list can identify a site, a labourer or a day's spend.
+    ///
+    /// `name` and `email` are on it deliberately, and that is a change of policy
+    /// rather than a leak: a record of "somebody paid ₹3,999" that cannot say who
+    /// is not a record of anything, and the owner has to be able to answer the
+    /// person who writes in claiming they paid. The line has moved from "nothing
+    /// identifies the account" to "the account is identified and nothing about
+    /// their ledger is", which is what the tests below now pin down.
     const allowedKeys = {
-      'kind', 'phone', 'via', 'source', 'months', 'until', 'days',
-      'payment', 'utr', 'paise', 'coupon',
+      'kind', 'phone', 'email', 'name', 'via', 'source', 'months', 'until',
+      'days', 'payment', 'utr', 'paise', 'coupon',
     };
 
     test('no event carries a key outside the allowlist', () async {
@@ -199,22 +208,96 @@ void main() {
       }
     });
 
-    test('neither the name nor the PIN hash is ever queued', () async {
-      final u = (await repo.upsertUser(phone: testPhone, name: 'Ramesh Contractor')).user!;
+    /// The owner's list is only useful if a row can be matched to a person. This
+    /// is the positive half of the pair: the identity is expected to be there.
+    test('the owner can tell who an event is about', () async {
+      final r = await repo.signUpWithEmail(
+          name: 'Ramesh Contractor', email: 'ramesh@example.com', password: 'correct horse 9');
+      expect(r.ok, isTrue, reason: r.message);
+
+      final signup = (await queued()).firstWhere((e) => e.kind == 'signup');
+      expect(signup.data['email'], 'ramesh@example.com');
+      expect(signup.data['name'], 'Ramesh Contractor');
+      expect(signup.who, 'ramesh@example.com');
+    });
+
+    test('no secret is ever queued — not the PIN hash, not the password hash', () async {
+      final r = await repo.signUpWithEmail(
+          name: 'Ramesh Contractor', email: 'ramesh@example.com', password: 'correct horse 9');
       await repo.setPin('123456');
-      await repo.startTrial(u.id);
+      await repo.startTrial(r.user!.id);
 
       final rows = await AppDb.instance.db.query('outbox',
           columns: ['payload_json'], where: 'entity = ?', whereArgs: [CloudLedger.entity]);
       final all = rows.map((r) => r['payload_json'] as String).join('\n');
-      expect(all, isNot(contains('Ramesh')));
-      // The stored hash and salt are what an attacker would want; a telemetry
+
+      // The password never leaves in any form, readable or hashed.
+      expect(all, isNot(contains('correct horse 9')));
+      final pw = await AppDb.instance.db
+          .query('users', columns: ['pw_hash', 'pw_salt'], where: 'id = ?', whereArgs: [r.user!.id]);
+      final pwHash = (pw.single['pw_hash'] as String?) ?? '';
+      final pwSalt = (pw.single['pw_salt'] as String?) ?? '';
+      expect(pwHash, isNotEmpty, reason: 'the password did not actually get stored');
+      expect(all, isNot(contains(pwHash)));
+      expect(all, isNot(contains(pwSalt)));
+
+      // The stored PIN hash and salt are what an attacker would want; a telemetry
       // row that carried either would hand the app lock over for free.
       final hash = await const SettingsRepo().get('app_lock_hash') ?? '';
       final salt = await const SettingsRepo().get('app_lock_salt') ?? '';
       expect(hash, isNotEmpty, reason: 'the PIN did not actually get set');
       expect(all, isNot(contains(hash)));
       expect(all, isNot(contains(salt)));
+    });
+
+    /// The line that has NOT moved, and the one the privacy declaration rests on.
+    /// A site, a client, a labourer and a day's spend all exist on the device
+    /// throughout; not one of them may appear in anything queued for the owner.
+    test('nothing out of the ledger is queued — not a site, a client or a rupee', () async {
+      final u = (await repo.upsertUser(phone: testPhone, name: 'Ramesh Contractor')).user!;
+      const sites = SiteRepo();
+      final site = await sites.create(Site(
+        id: '',
+        name: 'Vasna Bungalow Phase 2',
+        clientName: 'Hiteshbhai Patel',
+        address: 'Off SG Highway, Ahmedabad',
+        createdAt: 0,
+        updatedAt: 0,
+      ));
+      const days = DayRepo();
+      final day = await days.addDay(site.id);
+      await days.addEntry(DayEntry(
+        id: '',
+        siteDayId: day.id,
+        siteId: site.id,
+        date: day.date,
+        kind: EntryKind.labour,
+        category: 'Mason',
+        title: 'Kanti Mistry and two helpers',
+        qty: 3,
+        unit: 'day',
+        ratePaise: 85000,
+        amountPaise: 255000,
+        paidPaise: 255000,
+        people: 3,
+        createdAt: 0,
+        updatedAt: 0,
+      ));
+
+      // And an event, so this is not passing on an empty outbox.
+      await repo.startTrial(u.id);
+
+      final rows = await AppDb.instance.db.query('outbox',
+          columns: ['payload_json'], where: 'entity = ?', whereArgs: [CloudLedger.entity]);
+      final all = rows.map((r) => r['payload_json'] as String).join('\n');
+      expect(all, isNotEmpty);
+      for (final leak in [
+        'Vasna', 'Bungalow', 'Hiteshbhai', 'SG Highway', 'Kanti', 'Mason',
+        '255000', '85000', site.id, day.id,
+      ]) {
+        expect(all, isNot(contains(leak)),
+            reason: '"$leak" came out of somebody\'s ledger and into the owner\'s list');
+      }
     });
 
     test('deleting the account drops the queue and leaves one tombstone', () async {

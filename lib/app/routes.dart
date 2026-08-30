@@ -48,4 +48,12 @@ class Routes {
   /// offline, because the app is usually offline and "read our policy on the
   /// web" is not an answer on a site with no signal.
   static const privacy = '/settings/privacy';
+
+  /// The publisher's own screen: who signed up, who came back, who paid.
+  ///
+  /// Reachable only by a long press on the version line at the bottom of
+  /// Settings. It is not a visible row because it is not for the person holding
+  /// the phone, and it shows nothing out of anybody's ledger — see
+  /// lib/features/admin/master_admin.dart.
+  static const admin = '/admin';
 }

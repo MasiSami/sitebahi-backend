@@ -9,12 +9,15 @@
 ///   "who is using the app?"        -> a sign-up, and later sign-ins
 ///   "who paid me, and for what?"   -> a payment claim and its activation
 ///
-/// So this file records those events and nothing else. No site, no day entry,
-/// no rupee figure out of anybody's ledger, no name, no location, no contacts.
-/// A phone number — the identity the account is already made against, and the
-/// number the owner has to reply to with a code — plus which plan and when.
-/// That line is not squeamishness: it is what keeps both stores' privacy
-/// answers to one sentence and the storage bill at zero.
+/// So this file records those events and nothing else. No site, no day entry, no
+/// rupee figure out of anybody's ledger, no location, no contacts. Who the
+/// account belongs to — the name and email address it was made with, which is
+/// also how the owner replies to a payment with a code — plus which plan, how
+/// much, and when.
+///
+/// The name and address are in that list on purpose. A record of "somebody paid
+/// ₹3,999" that cannot say who is not a record of anything, and the owner has to
+/// be able to answer the person who writes in saying they paid.
 ///
 /// WHY IT WRITES TO A QUEUE INSTEAD OF THE NETWORK
 /// A mason standing in a basement has no signal, and the whole point of this
@@ -32,11 +35,10 @@
 ///     [flush] is deliberately not awaited by its callers.
 ///
 /// WHAT IS STILL MISSING, PLAINLY
-/// [sink] is null in this build, so events queue and go nowhere. The sink needs
-/// a Firebase project's `google-services.json`, and that can only be created
-/// inside the owner's own Google account. `firebase/firestore.rules` in this
-/// repo is the matching rule set: a signed-in user may append its own events
-/// and read nothing at all; one number is the only reader.
+/// [sink] is set by `EventUpload.install()` when a build was given an endpoint to
+/// post to (`--dart-define=SITEBAHI_EVENTS_URL=...`); with no endpoint the events
+/// queue on the device and the owner reads them in Master admin on that device
+/// only. See lib/services/events_api.dart and docs/OWNER-BACKEND.md.
 library;
 
 import 'dart:async';
@@ -101,9 +103,50 @@ class CloudRecord {
         'at': createdAt,
         ...data,
       };
+
+  // ----- reading one back, for the owner's screen ---------------------------
+  //
+  // Getters rather than fields because the payload is deliberately open-ended:
+  // a build newer than the reader can add keys, and this side must not fall over
+  // on a key it has never heard of. Everything below is "what is there, or null".
+
+  String? get email => _str('email');
+  String? get name => _str('name');
+  String? get phone => _str('phone');
+
+  /// Who this event is about, in one line, best available. Falls back to the
+  /// account id so a row is never anonymous on screen — an unnamed row still has
+  /// to be something the owner can match against a payment.
+  String get who => email ?? phone ?? name ?? accountId;
+
+  /// Amount in paise, for the events that carry money.
+  int? get paise {
+    final v = data['paise'];
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return null;
+  }
+
+  /// Which enum value this is, or null for a kind written by a newer build.
+  CloudEventKind? get event {
+    for (final k in CloudEventKind.values) {
+      if (k.name == kind) return k;
+    }
+    return null;
+  }
+
+  DateTime get when => DateTime.fromMillisecondsSinceEpoch(createdAt);
+
+  String? _str(String key) {
+    final v = data[key];
+    if (v is String && v.trim().isNotEmpty) return v.trim();
+    return null;
+  }
 }
 
-/// Where drained events go. There is no implementation in this build.
+/// Where drained events go. `HttpEventSink` in lib/services/events_api.dart is
+/// the one this build installs; the interface stays narrow so a Firestore or a
+/// rented server can replace it without this file knowing.
 abstract class CloudSink {
   /// Must throw on failure — that is how [CloudLedger.flush] knows to keep the
   /// row and try it again later.
@@ -131,10 +174,18 @@ class CloudLedger {
   static Database? get _db => AppDb.instance.isOpen ? AppDb.instance.db : null;
 
   /// Queues an event. Never throws, never touches the network on this call.
+  ///
+  /// [phone], [email] and [name] are all optional because which of them exists
+  /// depends on how the account was made: v6 accounts have an address, older ones
+  /// have a number, a Google account has both. Whatever is there is sent, so the
+  /// owner's list can name the person; whatever is not is simply absent from the
+  /// payload rather than present and empty.
   static Future<void> record(
     CloudEventKind kind, {
     required String accountId,
     String? phone,
+    String? email,
+    String? name,
     Map<String, Object?> extra = const {},
   }) async {
     final d = _db;
@@ -148,6 +199,8 @@ class CloudLedger {
         'payload_json': jsonEncode({
           'kind': kind.name,
           if (phone != null && phone.isNotEmpty) 'phone': phone,
+          if (email != null && email.isNotEmpty) 'email': email,
+          if (name != null && name.isNotEmpty) 'name': name,
           ...extra,
         }),
         'created_at': nowMs(),

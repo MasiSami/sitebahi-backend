@@ -86,11 +86,23 @@ class SettingsPage extends StatelessWidget {
                   onTap: () => Navigator.pushNamed(context, Routes.about),
                 ),
                 Gap.l,
+                // The publisher's own door. A long press, not a row, because the
+                // list of who signed up and who paid is not for the person holding
+                // the phone, and a visible "Master admin" row on a customer's
+                // device is an invitation to poke at it. Nothing behind it can
+                // open a ledger or change a plan — see features/admin.
                 Center(
-                  child: Text(
-                    '${AppConfig.appName} ${AppConfig.appVersion}  •  ${AppConfig.appTagline}',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelSmall,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onLongPress: () => Navigator.pushNamed(context, Routes.admin),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+                      child: Text(
+                        '${AppConfig.appName} ${AppConfig.appVersion}  •  ${AppConfig.appTagline}',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ),
                   ),
                 ),
               ],

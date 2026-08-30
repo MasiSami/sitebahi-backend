@@ -276,6 +276,10 @@ if /i "%K%"=="activation_secret" set "DEFINES=!DEFINES! --dart-define=SITEBAHI_A
 if /i "%K%"=="upi_vpa"           set "DEFINES=!DEFINES! --dart-define=SITEBAHI_UPI_VPA=%V%"
 if /i "%K%"=="upi_name"          set "DEFINES=!DEFINES! --dart-define=SITEBAHI_UPI_NAME=%V%"
 if /i "%K%"=="pay_url"           set "DEFINES=!DEFINES! --dart-define=SITEBAHI_PAY_URL=%V%"
+REM The owner's list. Only https is accepted by the app; an http:// value here is
+REM silently ignored at runtime and the build behaves as if it had no endpoint.
+REM See docs\OWNER-BACKEND.md.
+if /i "%K%"=="events_url"        set "DEFINES=!DEFINES! --dart-define=SITEBAHI_EVENTS_URL=%V%"
 exit /b 0
 
 REM ===========================================================================
