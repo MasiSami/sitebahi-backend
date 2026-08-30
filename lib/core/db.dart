@@ -25,7 +25,7 @@ import 'package:sqflite/sqflite.dart' as mobile;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const kDbName = 'sitebahi.db';
-const kDbVersion = 5;
+const kDbVersion = 6;
 
 final _rand = Random.secure();
 
@@ -157,6 +157,11 @@ class AppDb {
     }
     if (from < 5) {
       for (final stmt in _schemaV5) {
+        await d.execute(stmt);
+      }
+    }
+    if (from < 6) {
+      for (final stmt in _schemaV6) {
         await d.execute(stmt);
       }
     }
@@ -750,6 +755,54 @@ const _schemaV5 = <String>[
   '''
   UPDATE coupons SET active = 0
    WHERE code IN ('SITEBAHI20', 'SITEBAHI50', 'SITEBAHI100', 'WELCOME20')''',
+];
+
+// ---------------------------------------------------------------------------
+// SCHEMA v6 — email and password on the account itself
+// ---------------------------------------------------------------------------
+
+/// Until now an account was named by a mobile number and nothing was checked:
+/// typing the number was the whole of "logging in". That is defensible while the
+/// ledger never leaves the device, but it stops being defensible the moment the
+/// owner can see who signed up and what they paid — a record of "9327198035
+/// bought Pro" is worth nothing if anybody can type that number.
+///
+/// So an account now holds a password, and the columns are here rather than in
+/// `settings` because they belong to one account, not to the install: two people
+/// sharing a tablet get one password each.
+///
+/// WHAT IS STORED AND WHAT IS NOT
+/// Never the password. `pw_hash` is PBKDF2-HMAC-SHA256 over the password and
+/// `pw_salt`, 120,000 rounds — twice the app-lock PIN's count, because a password
+/// is typed once a week rather than every launch so the extra 80 ms is free, and
+/// unlike a six-digit PIN a weak password is genuinely guessable from a stolen
+/// database file. The salt is per account, so two people who pick the same
+/// password do not get the same hash and a precomputed table is useless.
+///
+/// `pw_fails` and `pw_locked_until` are the online-guessing half: five wrong
+/// attempts and the account stops answering for a while. Without them 120,000
+/// rounds only slows an attacker who has the file, not one who has the keyboard.
+///
+/// THE RESET COLUMNS
+/// `pw_reset_hash` / `pw_reset_salt` hold a six-digit code the same way — hashed,
+/// never in the clear, so a stolen database does not hand over a live reset.
+/// `pw_reset_expires` is when it stops working and `pw_reset_fails` caps how many
+/// times it can be guessed. See lib/services/password_reset.dart for who issues
+/// the code and how it reaches the person.
+const _schemaV6 = <String>[
+  'ALTER TABLE users ADD COLUMN pw_hash TEXT',
+  'ALTER TABLE users ADD COLUMN pw_salt TEXT',
+  'ALTER TABLE users ADD COLUMN pw_set_at INTEGER',
+  'ALTER TABLE users ADD COLUMN pw_fails INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN pw_locked_until INTEGER',
+  'ALTER TABLE users ADD COLUMN pw_reset_hash TEXT',
+  'ALTER TABLE users ADD COLUMN pw_reset_salt TEXT',
+  'ALTER TABLE users ADD COLUMN pw_reset_expires INTEGER',
+  'ALTER TABLE users ADD COLUMN pw_reset_fails INTEGER NOT NULL DEFAULT 0',
+  // Accounts that predate this migration keep working: pw_hash is NULL, which
+  // logInWithEmail reads as "this account has no password yet" and answers with
+  // AuthFailure.needsPassword instead of a refusal. The alternative — locking
+  // people out of their own ledger on an app update — is not an option.
 ];
 
 Future<void> _seedV1(Database d) async {

@@ -241,15 +241,65 @@ class AppState extends ChangeNotifier {
 
   /// Creates or resumes the account that owns [phone].
   ///
-  /// There is no code to type. SITEBAHI keeps every rupee on this device, so
-  /// the mobile number is a name for the ledger, not a credential — an earlier
-  /// build sent no SMS and printed the "OTP" on the same screen, which verified
-  /// nothing and only taught the user that the step was theatre. What actually
-  /// keeps another pair of hands out is the app lock further down this file.
+  /// Kept for the installs that were made before passwords existed, and for the
+  /// Google path. New accounts go through [signUpWithEmail]: a number nobody
+  /// checked is a name for a ledger, not a credential, and it stopped being good
+  /// enough the moment the owner started keeping a record of who paid.
   Future<AuthResult> signInWithPhone({required String phone, String name = ''}) async {
     if (!AccountRepo.validPhone(phone)) return const AuthResult.fail(AuthFailure.invalidPhone);
     final r = await accounts.upsertUser(phone: phone, name: name, provider: 'phone');
     if (r.ok) await _afterSignIn();
+    return r;
+  }
+
+  /// Sign-up: a name, a password, then the email address it belongs to.
+  Future<AuthResult> signUpWithEmail({
+    required String name,
+    required String email,
+    required String password,
+    String? phone,
+  }) async {
+    final r = await accounts.signUpWithEmail(name: name, email: email, password: password, phone: phone);
+    if (r.ok) await _afterSignIn();
+    return r;
+  }
+
+  /// Log in: the address on top, the password below it.
+  Future<AuthResult> logInWithEmail({required String email, required String password}) async {
+    final r = await accounts.logInWithEmail(email: email, password: password);
+    if (r.ok) await _afterSignIn();
+    return r;
+  }
+
+  /// Starts a forgotten-password reset. The answer says which of the two routes
+  /// is open on this build — a code by email, or a code from the owner.
+  Future<ResetStart> beginPasswordReset(String email) => accounts.beginPasswordReset(email);
+
+  /// Finishes it, and signs the person straight in: showing "password changed"
+  /// and then a login screen asks for the password they invented one second ago.
+  Future<AuthResult> completePasswordReset({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    final r = await accounts.completePasswordReset(email: email, code: code, newPassword: newPassword);
+    if (r.ok) await _afterSignIn();
+    return r;
+  }
+
+  /// For an account made before schema v6, which has no password to check. The
+  /// person is not locked out — they are asked to choose one.
+  Future<AuthResult> adoptPassword({required String email, required String password}) async {
+    final u = await accounts.byEmail(email);
+    if (u == null) return const AuthResult.fail(AuthFailure.noAccount);
+    if (await accounts.hasPassword(u.id)) {
+      return const AuthResult.fail(AuthFailure.wrongPassword);
+    }
+    final r = await accounts.setPassword(userId: u.id, password: password);
+    if (r.ok) {
+      await accounts.makeActive(u.id);
+      await _afterSignIn();
+    }
     return r;
   }
 

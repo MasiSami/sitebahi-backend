@@ -29,6 +29,7 @@ import '../../core/config.dart';
 import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../features/auth/app_lock.dart';
+import '../../features/auth/change_password.dart';
 import '../../services/backup.dart';
 import '../../services/payments.dart';
 import '../../ui/widgets.dart';
@@ -492,14 +493,44 @@ class _Defaults extends StatelessWidget {
 /// choice was between two kinds of theatre. The app lock below is the control
 /// that actually keeps somebody else out of the ledger, so it is the one that
 /// gets the row.
-class _SignIn extends StatelessWidget {
+class _SignIn extends StatefulWidget {
   const _SignIn();
+
+  @override
+  State<_SignIn> createState() => _SignInState();
+}
+
+class _SignInState extends State<_SignIn> {
+  /// Whether the signed-in account has a password yet. Held in state rather than
+  /// asked for inside build() because build() runs on every AppState change, and
+  /// re-querying on each of those would put a database read behind every repaint
+  /// of this page. Refreshed after the sheet closes, which is the only thing that
+  /// can change the answer.
+  bool? _hasPassword;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final app = context.read<AppState>();
+    final id = app.user?.id;
+    if (id == null) return;
+    final has = await app.accounts.hasPassword(id);
+    if (mounted) setState(() => _hasPassword = has);
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final u = app.user;
     final locked = app.lockEnabled;
+    // The password row is for email accounts. An account that predates them is
+    // still offered the row — "Not set yet" — because setting one is exactly
+    // what it needs.
+    final showPassword = u != null && (u.email ?? '').isNotEmpty;
 
     return _Block(
       title: 'Your account',
@@ -511,9 +542,11 @@ class _SignIn extends StatelessWidget {
                 'lock on the app, not encryption of the file — keep the device locked '
                 'too. Forgetting it cannot be undone from inside the app, so keep a '
                 'backup.'
-            : 'Signing in needs only your mobile number: nothing is sent to us and no '
-                'SMS is sent to you, because ${AppConfig.appName} has no server. Set a '
-                'PIN if the device is ever in somebody else\'s hands.',
+            : 'Your password is what proves the account is yours, and it never leaves '
+                'this device in a readable form. The app lock is a separate thing: it is '
+                'what stops somebody who is already holding the unlocked phone from '
+                'opening the ledger. Set a PIN if the device is ever in somebody '
+                'else\'s hands.',
       ),
       children: [
         if (u != null)
@@ -523,6 +556,22 @@ class _SignIn extends StatelessWidget {
             subtitle: u.name.isEmpty ? 'Name not set' : u.name,
             value: u.phone != null ? '+91 ${u.phone}' : u.email,
             onTap: () => Navigator.pushNamed(context, Routes.profile),
+          ),
+        if (showPassword)
+          _Row(
+            icon: Icons.password_rounded,
+            title: 'Password',
+            subtitle: _hasPassword == false
+                ? 'Anybody who knows your email can sign in — set one'
+                : 'Asked for every time you log in',
+            value: _hasPassword == false ? 'Not set' : 'Change',
+            tone: _hasPassword == false ? AppColor.danger : null,
+            onTap: () async {
+              final changed = await showChangePasswordSheet(context);
+              await _refresh();
+              if (!changed || !context.mounted) return;
+              showSnack(context, 'Password changed. Use the new one next time you log in.');
+            },
           ),
         _Row(
           icon: locked ? Icons.lock_rounded : Icons.lock_open_rounded,

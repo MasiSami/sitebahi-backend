@@ -52,6 +52,15 @@ class AppConfig {
     defaultValue: 'support@sitebahi.app',
   );
 
+  /// WhatsApp, because that is where these conversations actually happen. It is
+  /// shown on the forgotten-password screen: with no mail server of its own, this
+  /// build's reset code has to be asked for, and a screen that does not say where
+  /// to ask is a screen that ends in a locked-out customer.
+  static const supportPhone = String.fromEnvironment(
+    'SITEBAHI_SUPPORT_PHONE',
+    defaultValue: '+91 93271 98035',
+  );
+
   // ---- pricing -------------------------------------------------------------
   /// ₹3,999 per month, stored in paise.
   static const proMonthlyPaise = 399900;

@@ -65,15 +65,83 @@ void main() {
       expect(find.byType(SbBrandBlock), findsNothing);
     });
 
-    testWidgets('the mobile field takes typed digits and stops at ten', (tester) async {
+    testWidgets('log in asks for the email above and the password below it', (tester) async {
       await pumpAt(tester, const AuthPage(), size: phoneSize);
 
-      final field = find.byType(TextField).first;
-      await tester.enterText(field, '93271980351234');
-      await tester.pump();
+      final email = find.text('Email address');
+      final password = find.text('Password');
+      expect(email, findsOneWidget);
+      expect(password, findsOneWidget);
+      // Order on screen, not just presence: the user asked for the address on top.
+      expect(tester.getTopLeft(email).dy, lessThan(tester.getTopLeft(password).dy));
+    });
 
-      expect(tester.widget<TextField>(field).controller!.text, '9327198035',
-          reason: 'an Indian mobile number is ten digits');
+    testWidgets('the password is hidden until the eye is tapped', (tester) async {
+      await pumpAt(tester, const AuthPage(), size: phoneSize);
+
+      TextField pw() => tester
+          .widgetList<TextField>(find.byType(TextField))
+          .firstWhere((f) => f.obscureText || f.autofillHints != null);
+
+      expect(pw().obscureText, isTrue, reason: 'a password on a shared site is read over a shoulder');
+      await tester.tap(find.byIcon(Icons.visibility_outlined));
+      await tester.pumpAndSettle();
+      // Being able to look is what keeps people out of the five-try lockout.
+      expect(pw().obscureText, isFalse);
+    });
+
+    testWidgets('a bad address is refused before anything is written', (tester) async {
+      await pumpAt(tester, const AuthPage(), size: phoneSize);
+
+      await tester.enterText(find.byType(TextField).first, 'ramesh');
+      await tester.tap(find.widgetWithText(FilledButton, 'Log in'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('email address'), findsWidgets);
+    });
+
+    testWidgets('Forgot password is on the login screen, not buried', (tester) async {
+      await pumpAt(tester, const AuthPage(), size: phoneSize);
+
+      // Somebody who cannot get in cannot go looking through Settings for this.
+      expect(find.text('Forgot password?'), findsOneWidget);
+    });
+
+    testWidgets('sign up asks name, then password, then email — in that order',
+        (tester) async {
+      await pumpAt(tester, const AuthPage(), size: phoneSize);
+      await tester.tap(find.text('Sign up').first);
+      await tester.pumpAndSettle();
+
+      final name = find.text('Your name');
+      final make = find.text('Create a password');
+      final again = find.text('Type it again');
+      final email = find.text('Email address');
+      expect(name, findsOneWidget);
+      expect(make, findsOneWidget);
+      expect(again, findsOneWidget);
+      expect(email, findsOneWidget);
+
+      final y = [name, make, again, email].map((f) => tester.getTopLeft(f).dy).toList();
+      expect(y[0] < y[1] && y[1] < y[2] && y[2] < y[3], isTrue,
+          reason: 'the order the user asked for: name, password, then the address');
+    });
+
+    testWidgets('sign up refuses two passwords that do not match', (tester) async {
+      await pumpAt(tester, const AuthPage(), size: phoneSize);
+      await tester.tap(find.text('Sign up').first);
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(TextField);
+      await tester.enterText(find.widgetWithText(SbField, 'Your name'), 'Ramesh Patel');
+      await tester.enterText(fields.at(1), 'longenough1');
+      await tester.enterText(fields.at(2), 'longenough2');
+      await tester.enterText(find.widgetWithText(SbField, 'Email address'), 'r@example.com');
+      await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+      await tester.pumpAndSettle();
+
+      // Caught here rather than by the person discovering it at the next login.
+      expect(find.textContaining('do not match'), findsOneWidget);
     });
   });
 

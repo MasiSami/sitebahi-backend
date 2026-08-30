@@ -617,6 +617,81 @@ class SbField extends StatelessWidget {
       );
 }
 
+/// A password field with an eye.
+///
+/// It lives here rather than beside the login screen because a password is typed
+/// in three places — logging in, signing up, and changing it from Settings — and
+/// a field that hides its own text is exactly the kind of thing that goes subtly
+/// wrong when it is written twice.
+///
+/// The eye is not a nicety. On a phone keyboard a password typed blind is a wrong
+/// password, and five wrong passwords is a lockout, so being able to look is what
+/// keeps people out of the lockout.
+class SbPasswordField extends StatefulWidget {
+  final TextEditingController controller;
+  final String label;
+  final String? hint;
+  final bool autofocus;
+
+  /// True while choosing a new password, false while proving an old one. It only
+  /// changes which autofill hint the platform password manager is given — offer
+  /// to save, versus offer to fill.
+  final bool newPassword;
+  final void Function(String)? onSubmitted;
+
+  const SbPasswordField({
+    super.key,
+    required this.controller,
+    required this.label,
+    this.hint,
+    this.autofocus = false,
+    this.newPassword = false,
+    this.onSubmitted,
+  });
+
+  @override
+  State<SbPasswordField> createState() => _SbPasswordFieldState();
+}
+
+class _SbPasswordFieldState extends State<SbPasswordField> {
+  bool _show = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final th = Theme.of(context);
+    return TextField(
+      controller: widget.controller,
+      autofocus: widget.autofocus,
+      obscureText: !_show,
+      enableSuggestions: false,
+      autocorrect: false,
+      // Lets the platform password manager offer to save a new one and fill an
+      // old one. Nothing about this app can remember a password for them.
+      autofillHints: [widget.newPassword ? AutofillHints.newPassword : AutofillHints.password],
+      textInputAction: TextInputAction.go,
+      onSubmitted: widget.onSubmitted,
+      style: th.textTheme.bodyLarge?.copyWith(color: th.colorScheme.onSurface, fontSize: 15.5),
+      decoration: InputDecoration(
+        labelText: widget.label,
+        hintText: widget.hint,
+        prefixIcon: const Icon(Icons.lock_outline_rounded, size: 19),
+        suffixIcon: IconButton(
+          onPressed: () => setState(() => _show = !_show),
+          tooltip: _show ? 'Hide password' : 'Show password',
+          // The AppBar-style fix, for the same reason: a theme-level
+          // iconButtonTheme cannot reach an icon inside an InputDecoration
+          // either, so the contrast is set at the call site.
+          style: Tint.iconAction(context),
+          icon: Icon(
+            _show ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            size: 19,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Search box for the sites page. Filters in memory, so it fires on every
 /// keystroke without any debounce.
 class SearchBox extends StatefulWidget {

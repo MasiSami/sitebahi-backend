@@ -1,24 +1,38 @@
-/// Sign-in, sign-up and first-run setup.
+/// Sign-in, sign-up, forgotten password, and first-run setup.
 ///
-/// There is no guest path: an account is always created against a mobile number
-/// before any site can exist.
+/// There is no guest path: an account exists before any site can.
 ///
-/// Log in and Sign up are separate on purpose. They post to the same place — one
-/// account per number — but they answer different questions, and a returning
-/// user typing a number that has no account deserves to be told that instead of
-/// silently getting a fresh empty ledger.
+/// AN EMAIL ADDRESS AND A PASSWORD, NOT A PHONE NUMBER
+/// Earlier builds named the account by mobile number and checked nothing —
+/// typing the number was the whole of logging in. That was defensible while the
+/// ledger never left the device. It stopped being defensible the moment the owner
+/// began keeping a record of who signed up and who paid, because such a record is
+/// worth nothing if anybody can type somebody else's number.
 ///
-/// No code is sent and none is asked for. SITEBAHI holds every rupee on this one
-/// device with no account server, so there is nothing a verified number would
-/// protect: the number names the ledger. An earlier build put a six-box OTP step
-/// here and then printed the expected code on the same screen, which checked
-/// nothing and only taught the user that the step was decoration. What actually
-/// keeps another pair of hands out of the ledger is Settings ▸ App lock, and the
-/// footer below points at it.
+/// Before that came a six-box OTP step which printed the expected code on the
+/// same screen. It checked nothing at all and taught the user the step was
+/// decoration. Both are gone. What guards the account now is a password stored as
+/// PBKDF2-HMAC-SHA256 at 120,000 rounds with a per-account salt, behind a lockout
+/// that stops guessing at five tries — see `AccountRepo.logInWithEmail`.
+///
+/// Sign up and Log in stay separate. They reach the same table, but they answer
+/// different questions, and a returning user whose address has no account
+/// deserves to be told so rather than silently handed a fresh empty ledger.
+///
+/// FORGOT PASSWORD
+/// [ForgotPasswordPage] below. An app with no backend cannot send mail, so it
+/// does not claim to: with a mailer configured a six-digit code goes to the
+/// inbox, and without one the screen says plainly that the code comes from
+/// SITEBAHI support, who mint it with `scripts\make_reset.bat`. Both codes are
+/// bound to the one address. See lib/services/password_reset.dart.
+///
+/// A password is not encryption, and the app lock is still the thing that keeps a
+/// borrowed phone out of the ledger — the footer keeps pointing at it.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../app/state.dart';
@@ -80,8 +94,10 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
-  final _phone = TextEditingController();
   final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
 
   _Mode _mode = _Mode.login;
   bool _busy = false;
@@ -90,6 +106,14 @@ class _AuthPageState extends State<AuthPage> {
   /// An error the user can act on in one tap — "no account, create one" and
   /// "already registered, log in" are the two that matter.
   _Mode? _switchTo;
+
+  /// Set when the address belongs to an account made before passwords existed.
+  /// The person is not locked out; the screen turns into "choose a password".
+  bool _adopting = false;
+
+  /// Counts down a lockout so the button says how long, instead of just refusing.
+  int _lockedFor = 0;
+  Timer? _tick;
 
   @override
   void initState() {
@@ -105,8 +129,11 @@ class _AuthPageState extends State<AuthPage> {
 
   @override
   void dispose() {
-    _phone.dispose();
+    _tick?.cancel();
     _name.dispose();
+    _email.dispose();
+    _password.dispose();
+    _confirm.dispose();
     super.dispose();
   }
 
@@ -116,6 +143,8 @@ class _AuthPageState extends State<AuthPage> {
       _mode = m;
       _error = null;
       _switchTo = null;
+      _adopting = false;
+      _confirm.clear();
     });
   }
 
@@ -125,19 +154,56 @@ class _AuthPageState extends State<AuthPage> {
         _switchTo = switchTo;
       });
 
+  /// Runs the lockout down on screen. A refusal with no visible end to it looks
+  /// like a broken app, and the next thing that happens is a support call.
+  void _startLockout(int seconds) {
+    _tick?.cancel();
+    setState(() {
+      _busy = false;
+      _error = null;
+      _switchTo = null;
+      _lockedFor = seconds;
+    });
+    _tick = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() => _lockedFor -= 1);
+      if (_lockedFor <= 0) t.cancel();
+    });
+  }
+
   // ---- submit -------------------------------------------------------------
 
   Future<void> _submit() async {
-    if (_busy) return;
-    final phone = _phone.text.trim();
-    if (!AccountRepo.validPhone(phone)) {
-      _fail('Enter a valid 10-digit mobile number — it starts with 6, 7, 8 or 9.');
+    if (_busy || _lockedFor > 0) return;
+    final email = _email.text.trim();
+    final password = _password.text;
+
+    if (!AccountRepo.validEmail(email)) {
+      _fail('Enter the email address for your account, like ramesh@gmail.com.');
       return;
     }
-    if (_mode == _Mode.signup && _name.text.trim().length < 2) {
-      _fail('Enter your name so your reports can carry it.');
+    if (_mode == _Mode.signup || _adopting) {
+      if (_mode == _Mode.signup && _name.text.trim().length < 2) {
+        _fail('Enter your name so your reports can carry it.');
+        return;
+      }
+      final problem = AccountRepo.passwordProblem(password);
+      if (problem != null) {
+        _fail(problem);
+        return;
+      }
+      if (_confirm.text != password) {
+        _fail('The two passwords do not match.');
+        return;
+      }
+    } else if (password.isEmpty) {
+      _fail('Enter your password.');
       return;
     }
+
     setState(() {
       _busy = true;
       _error = null;
@@ -145,23 +211,42 @@ class _AuthPageState extends State<AuthPage> {
     });
 
     final app = context.read<AppState>();
-    final existing = await app.accounts.byPhone(phone);
+    final r = _adopting
+        ? await app.adoptPassword(email: email, password: password)
+        : _mode == _Mode.signup
+            ? await app.signUpWithEmail(name: _name.text.trim(), email: email, password: password)
+            : await app.logInWithEmail(email: email, password: password);
     if (!mounted) return;
-
-    // The two honest answers, instead of quietly doing the other thing.
-    if (_mode == _Mode.login && existing == null) {
-      _fail('No account uses +91 $phone yet.', switchTo: _Mode.signup);
-      return;
-    }
-    if (_mode == _Mode.signup && existing != null) {
-      _fail('+91 $phone already has an account.', switchTo: _Mode.login);
-      return;
-    }
-
-    final r = await app.signInWithPhone(phone: phone, name: _name.text.trim());
-    if (!mounted) return;
-    if (!r.ok) _fail(r.message ?? 'Could not open that account. Try again.');
     // On success the router rebuilds from AppState.landing — nothing to push.
+    if (r.ok) return;
+
+    switch (r.failure) {
+      case AuthFailure.noAccount:
+        _fail('No account uses $email yet.', switchTo: _Mode.signup);
+      case AuthFailure.accountExists:
+        _fail('$email already has an account.', switchTo: _Mode.login);
+      case AuthFailure.wrongPassword:
+        _fail('That password does not match this account.');
+      case AuthFailure.lockedOut:
+        _startLockout(r.waitSeconds);
+      case AuthFailure.needsPassword:
+        // Made by an older build, so there is nothing to check against. Ask for a
+        // password rather than refusing somebody their own ledger.
+        setState(() {
+          _busy = false;
+          _adopting = true;
+          _error = null;
+          _switchTo = null;
+          _password.clear();
+          _confirm.clear();
+        });
+      case AuthFailure.invalidEmail:
+        _fail('That does not look like an email address.');
+      case AuthFailure.weakPassword:
+        _fail(r.message ?? 'Choose a longer password.');
+      default:
+        _fail(r.message ?? 'Could not open that account. Try again.');
+    }
   }
 
   // ---- layout ------------------------------------------------------------
@@ -214,61 +299,117 @@ class _AuthPageState extends State<AuthPage> {
     );
   }
 
-  // ---- the one step: your number -----------------------------------------
+  // ---- the form -----------------------------------------------------------
 
   Widget _entryStep(BuildContext context) {
     final th = Theme.of(context);
     final signup = _mode == _Mode.signup;
+
+    // Three states, not two. Adopting is a real account being given its first
+    // password, so it shows neither tab's copy.
+    final title = _adopting
+        ? 'Choose a password'
+        : signup
+            ? 'Create your account'
+            : 'Welcome back';
+    final blurb = _adopting
+        ? 'This account was made before SITEBAHI asked for passwords. Your sites '
+            'and records are all still here — pick a password and they open.'
+        : signup
+            ? 'One account per email address. No card, no trial countdown — two '
+                'sites are free forever.'
+            : 'Sign in with the email address your ledger is on.';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _ModeTabs(mode: _mode, onChanged: _busy ? null : _setMode),
+        _ModeTabs(mode: _mode, onChanged: _busy || _adopting ? null : _setMode),
         Gap.l,
-        Text(signup ? 'Create your account' : 'Welcome back', style: th.textTheme.titleMedium),
+        Text(title, style: th.textTheme.titleMedium),
         Gap.xs,
-        Text(
-          signup
-              ? 'One account per mobile number. No card, no trial countdown — two '
-                  'sites are free forever.'
-              : 'Enter the mobile number your ledger is on.',
-          style: th.textTheme.bodySmall,
-        ),
+        Text(blurb, style: th.textTheme.bodySmall),
         Gap.l,
-        if (signup) ...[
+
+        // Sign-up asks in this order on purpose: who you are, the password you
+        // will type from now on, then the address it belongs to. The address goes
+        // last because it is the one field people pause over.
+        if (signup && !_adopting) ...[
           SbField(
             controller: _name,
             label: 'Your name',
             hint: 'Ramesh Patel',
             icon: Icons.person_outline_rounded,
+            autofocus: true,
             capitalization: TextCapitalization.words,
           ),
           Gap.m,
+          SbPasswordField(
+            controller: _password,
+            label: 'Create a password',
+            hint: 'At least 8 characters',
+            newPassword: true,
+          ),
+          Gap.m,
+          SbPasswordField(
+            controller: _confirm,
+            label: 'Type it again',
+            newPassword: true,
+            onSubmitted: (_) => _submit(),
+          ),
+          Gap.m,
+          _EmailField(controller: _email, onSubmitted: (_) => _submit()),
+        ] else if (_adopting) ...[
+          _EmailField(controller: _email, enabled: false),
+          Gap.m,
+          SbPasswordField(
+            controller: _password,
+            label: 'New password',
+            hint: 'At least 8 characters',
+            newPassword: true,
+            autofocus: true,
+          ),
+          Gap.m,
+          SbPasswordField(
+            controller: _confirm,
+            label: 'Type it again',
+            newPassword: true,
+            onSubmitted: (_) => _submit(),
+          ),
+        ] else ...[
+          // Log in: the address on top, the password below it.
+          _EmailField(controller: _email, autofocus: true),
+          Gap.m,
+          SbPasswordField(
+            controller: _password,
+            label: 'Password',
+            onSubmitted: (_) => _submit(),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _busy ? null : _openForgot,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Forgot password?'),
+            ),
+          ),
         ],
-        TextField(
-          controller: _phone,
-          autofocus: !signup,
-          keyboardType: TextInputType.phone,
-          textInputAction: TextInputAction.go,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
-          onSubmitted: (_) => _submit(),
-          style: th.textTheme.bodyLarge?.copyWith(
-            color: th.colorScheme.onSurface,
-            fontSize: 17,
-            letterSpacing: 1.2,
-            fontWeight: FontWeight.w600,
-          ),
-          decoration: const InputDecoration(
-            labelText: 'Mobile number',
-            prefixText: '+91  ',
-            hintText: '9876543210',
-            prefixIcon: Icon(Icons.smartphone_rounded, size: 19),
-          ),
-        ),
+
         if (_error != null) ...[Gap.s, _ErrorLine(_error!, switchTo: _switchTo, onSwitch: _setMode)],
+        if (_lockedFor > 0) ...[Gap.s, _LockoutLine(seconds: _lockedFor)],
         Gap.l,
         FilledButton(
-          onPressed: _busy ? null : _submit,
-          child: _busy ? const _Spinner() : Text(signup ? 'Create account' : 'Log in'),
+          onPressed: _busy || _lockedFor > 0 ? null : _submit,
+          child: _busy
+              ? const _Spinner()
+              : Text(_adopting
+                  ? 'Save password and open'
+                  : signup
+                      ? 'Create account'
+                      : 'Log in'),
         ),
         Gap.m,
         Row(
@@ -278,10 +419,10 @@ class _AuthPageState extends State<AuthPage> {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                signup
-                    ? 'Nothing is sent to us and no SMS is sent to you — the number is '
-                        'simply the name on your ledger.'
-                    : 'Same number, same ledger. Nothing was uploaded, so nothing has to '
+                signup && !_adopting
+                    ? 'Your password is never stored as you typed it, and never leaves '
+                        'this device. Your ledger stays here too.'
+                    : 'Same address, same ledger. Nothing was uploaded, so nothing has to '
                         'come back down.',
                 style: th.textTheme.labelSmall,
               ),
@@ -290,6 +431,15 @@ class _AuthPageState extends State<AuthPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _openForgot() async {
+    final done = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => ForgotPasswordPage(email: _email.text.trim())),
+    );
+    if (!mounted || done != true) return;
+    // A finished reset signs the person in, so there is nothing to say here —
+    // AppState.landing has already moved the router on.
   }
 }
 
@@ -418,6 +568,64 @@ class _Tab extends StatelessWidget {
   }
 }
 
+/// The address field. Its own widget only because it appears in four places and
+/// the keyboard settings matter: `emailAddress` puts the @ on the phone keyboard,
+/// and `none` stops the first letter being capitalised into an address nobody has.
+class _EmailField extends StatelessWidget {
+  final TextEditingController controller;
+  final bool autofocus;
+  final bool enabled;
+  final void Function(String)? onSubmitted;
+  const _EmailField({
+    required this.controller,
+    this.autofocus = false,
+    this.enabled = true,
+    this.onSubmitted,
+  });
+
+  @override
+  Widget build(BuildContext context) => SbField(
+        controller: controller,
+        label: 'Email address',
+        hint: 'ramesh@gmail.com',
+        icon: Icons.alternate_email_rounded,
+        keyboardType: TextInputType.emailAddress,
+        capitalization: TextCapitalization.none,
+        autofocus: autofocus,
+        enabled: enabled,
+        action: TextInputAction.go,
+        onSubmitted: onSubmitted,
+      );
+}
+
+/// The lockout, counted down. Kept separate from [_ErrorLine] because it is not
+/// an error the person made — it is a wait, and the sentence has to say when it
+/// ends or the app simply looks broken.
+class _LockoutLine extends StatelessWidget {
+  final int seconds;
+  const _LockoutLine({required this.seconds});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    final left = m > 0 ? '$m min ${s.toString().padLeft(2, '0')} s' : '$s s';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.timer_outlined, size: 15, color: Tint.onDanger(context)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            'Too many wrong passwords. Try again in $left, or use Forgot password.',
+            style: TextStyle(fontSize: 12.5, color: Tint.onDanger(context), height: 1.35),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _Spinner extends StatelessWidget {
   const _Spinner();
 
@@ -470,6 +678,229 @@ class _ErrorLine extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // onboarding
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// forgotten password
+// ---------------------------------------------------------------------------
+
+/// Two steps: the address, then the code and the new password.
+///
+/// WHY THIS SCREEN TELLS THE TRUTH ABOUT WHERE THE CODE COMES FROM
+/// SITEBAHI has no account server. An app with no backend cannot send email, and
+/// a screen that says "check your inbox" when nothing was sent leaves somebody
+/// refreshing mail for half an hour and then ringing to complain. So the screen
+/// reads the answer from [AccountRepo.beginPasswordReset] and says which of the
+/// two routes is actually open:
+///
+///   * [ResetRoute.mailed] — a six-digit code is in the inbox.
+///   * [ResetRoute.askOwner] — no mailer on this build, so the eight-character
+///     code comes from SITEBAHI support, who mint it against this one address.
+///   * [ResetRoute.mailFailed] — there is a mailer and it refused; worth saying,
+///     because "try again in a minute" is true here and false above.
+///
+/// Either code is accepted in the same box. Both are bound to the address, so
+/// neither works on anybody else's account.
+class ForgotPasswordPage extends StatefulWidget {
+  const ForgotPasswordPage({super.key, this.email = ''});
+
+  /// Carried over from the login screen so nobody types their address twice.
+  final String email;
+
+  @override
+  State<ForgotPasswordPage> createState() => _ForgotPasswordPageState();
+}
+
+class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
+  late final TextEditingController _email = TextEditingController(text: widget.email);
+  final _code = TextEditingController();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
+
+  ResetRoute? _route;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _code.dispose();
+    _password.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  void _fail(String m) => setState(() {
+        _busy = false;
+        _error = m;
+      });
+
+  Future<void> _start() async {
+    if (_busy) return;
+    final email = _email.text.trim();
+    if (!AccountRepo.validEmail(email)) {
+      _fail('Enter the email address on the account.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final r = await context.read<AppState>().beginPasswordReset(email);
+    if (!mounted) return;
+    if (r.route == ResetRoute.noAccount) {
+      _fail('No account uses $email. Check the spelling, or sign up instead.');
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _route = r.route;
+    });
+  }
+
+  Future<void> _finish() async {
+    if (_busy) return;
+    if (_code.text.trim().isEmpty) {
+      _fail('Enter the code.');
+      return;
+    }
+    final problem = AccountRepo.passwordProblem(_password.text);
+    if (problem != null) {
+      _fail(problem);
+      return;
+    }
+    if (_confirm.text != _password.text) {
+      _fail('The two passwords do not match.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final r = await context.read<AppState>().completePasswordReset(
+          email: _email.text.trim(),
+          code: _code.text,
+          newPassword: _password.text,
+        );
+    if (!mounted) return;
+    if (r.ok) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    _fail(r.failure == AuthFailure.badResetCode
+        ? 'That code is not right, or it has expired. Ask for a new one.'
+        : r.message ?? 'Could not change the password. Try again.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final th = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Forgot password')),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: SbCard(
+                padding: const EdgeInsets.all(20),
+                child: _route == null ? _askEmail(th) : _askCode(th),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _askEmail(ThemeData th) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Which account?', style: th.textTheme.titleMedium),
+          Gap.xs,
+          Text(
+            'Enter the email address you signed up with. Your sites and records are '
+            'untouched by this — only the password changes.',
+            style: th.textTheme.bodySmall,
+          ),
+          Gap.l,
+          _EmailField(controller: _email, autofocus: true, onSubmitted: (_) => _start()),
+          if (_error != null) ...[Gap.s, _ErrorLine(_error!)],
+          Gap.l,
+          FilledButton(
+            onPressed: _busy ? null : _start,
+            child: _busy ? const _Spinner() : const Text('Continue'),
+          ),
+        ],
+      );
+
+  Widget _askCode(ThemeData th) {
+    final mailed = _route == ResetRoute.mailed;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(mailed ? 'Check your email' : 'Get a code from SITEBAHI', style: th.textTheme.titleMedium),
+        Gap.xs,
+        Text(_routeBlurb(), style: th.textTheme.bodySmall),
+        Gap.l,
+        SbField(
+          controller: _code,
+          label: mailed ? 'Six-digit code' : 'Code from SITEBAHI',
+          hint: mailed ? '123456' : 'ABCD-EFGH',
+          icon: Icons.pin_outlined,
+          autofocus: true,
+          capitalization: TextCapitalization.characters,
+        ),
+        Gap.m,
+        SbPasswordField(
+          controller: _password,
+          label: 'New password',
+          hint: 'At least 8 characters',
+          newPassword: true,
+        ),
+        Gap.m,
+        SbPasswordField(
+          controller: _confirm,
+          label: 'Type it again',
+          newPassword: true,
+          onSubmitted: (_) => _finish(),
+        ),
+        if (_error != null) ...[Gap.s, _ErrorLine(_error!)],
+        Gap.l,
+        FilledButton(
+          onPressed: _busy ? null : _finish,
+          child: _busy ? const _Spinner() : const Text('Set password and log in'),
+        ),
+        Gap.s,
+        TextButton(
+          onPressed: _busy ? null : () => setState(() => _route = null),
+          child: const Text('Use a different email address'),
+        ),
+      ],
+    );
+  }
+
+  /// The sentence has to name the route, because the next thing the person does
+  /// differs: one of them means "open your inbox" and the other means "message
+  /// us". Getting this wrong is the difference between a reset and a complaint.
+  String _routeBlurb() {
+    final email = _email.text.trim();
+    switch (_route) {
+      case ResetRoute.mailed:
+        return 'A six-digit code is on its way to $email. It works for the next 30 '
+            'minutes. Then pick your new password below.';
+      case ResetRoute.mailFailed:
+        return 'The code could not be emailed to $email just now. Try again in a '
+            'minute, or ask ${AppConfig.supportEmail} for a code — either will work '
+            'in the box below.';
+      default:
+        return 'This copy of ${AppConfig.appName} sends no email of its own, so the '
+            'code comes from us. Message ${AppConfig.supportEmail} '
+            '(or WhatsApp ${AppConfig.supportPhone}) with the address $email and '
+            'you will get an eight-character code that works only on this account.';
+    }
+  }
+}
 
 class OnboardingPage extends StatefulWidget {
   const OnboardingPage({super.key});

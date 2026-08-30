@@ -19,6 +19,7 @@ import '../core/db.dart';
 import '../core/models.dart';
 import '../services/cloud_ledger.dart';
 import '../services/coupon_mint.dart';
+import '../services/password_reset.dart';
 
 class SettingsRepo {
   const SettingsRepo();
@@ -61,15 +62,84 @@ class SettingsRepo {
 
 // ---------------------------------------------------------------------------
 
-enum AuthFailure { none, invalidPhone, noAccount, accountExists, unknown }
+enum AuthFailure {
+  none,
+  invalidPhone,
+  noAccount,
+  accountExists,
+  unknown,
+
+  // ----- the email + password additions ------------------------------------
+  /// Not shaped like an email address at all.
+  invalidEmail,
+
+  /// Too short, or one of the handful of passwords everybody picks.
+  weakPassword,
+
+  /// Right account, wrong password. Distinct from [noAccount] because the fix is
+  /// different: one is "try again or reset", the other is "sign up".
+  wrongPassword,
+
+  /// Too many wrong passwords. Carries the seconds left in [AuthResult.waitSeconds].
+  lockedOut,
+
+  /// An account made by an older build, before passwords existed. It is a real
+  /// account and the ledger is intact — it just has nothing to check against yet,
+  /// so the screen asks the person to choose a password instead of refusing them.
+  needsPassword,
+
+  /// The reset code was wrong, or expired, or guessed at too many times.
+  badResetCode,
+}
 
 class AuthResult {
   final UserAccount? user;
   final AuthFailure failure;
   final String? message;
-  const AuthResult.ok(this.user) : failure = AuthFailure.none, message = null;
-  const AuthResult.fail(this.failure, [this.message]) : user = null;
+
+  /// Only meaningful for [AuthFailure.lockedOut] — how long the screen should
+  /// count down for. Zero everywhere else.
+  final int waitSeconds;
+
+  const AuthResult.ok(this.user)
+      : failure = AuthFailure.none,
+        message = null,
+        waitSeconds = 0;
+  const AuthResult.fail(this.failure, [this.message]) : user = null, waitSeconds = 0;
+  const AuthResult.locked(this.waitSeconds)
+      : failure = AuthFailure.lockedOut,
+        user = null,
+        message = null;
   bool get ok => failure == AuthFailure.none && user != null;
+}
+
+/// What `beginPasswordReset` managed to do, which depends on whether this build
+/// has any way to send mail.
+///
+/// The three answers are kept apart because they ask the person for three
+/// different next actions, and collapsing them into "check your email" would
+/// leave somebody staring at an inbox nothing was sent to.
+enum ResetRoute {
+  /// A six-digit code went out by email. Only possible once a backend exists.
+  mailed,
+
+  /// No mailer on this build. The code has to come from the owner, who mints it
+  /// with `scripts\make_reset.bat`. The account is ready to accept one.
+  askOwner,
+
+  /// Nothing to reset — no account uses that address.
+  noAccount,
+
+  /// There is a mailer and it refused. Worth its own answer: "try again in a
+  /// minute" is true here and false for [askOwner].
+  mailFailed,
+}
+
+class ResetStart {
+  final ResetRoute route;
+  final String email;
+
+  const ResetStart(this.route, this.email);
 }
 
 /// The answer from [AccountRepo.checkPin].
@@ -213,6 +283,11 @@ class AccountRepo {
 
   Future<void> signOut() => _settings.set(SKey.activeUserId, '');
 
+  /// Makes [userId] the signed-in account. Used by the one path that proves who
+  /// somebody is without going through `logInWithEmail`: an account made before
+  /// passwords existed, choosing its first one.
+  Future<void> makeActive(String userId) => _settings.set(SKey.activeUserId, userId);
+
   /// Wipes the account and every row it owns. Used by "Delete my account".
   Future<void> deleteAccount(String userId) async {
     // Read before the delete: the tombstone below needs the number, and in one
@@ -230,6 +305,319 @@ class AccountRepo {
     await CloudLedger.forget(userId);
     await CloudLedger.record(CloudEventKind.accountDeleted, accountId: userId, phone: phone);
     await _settings.set(SKey.activeUserId, '');
+  }
+
+  // ----- email + password --------------------------------------------------
+  //
+  // WHY AN ACCOUNT NEEDS A PASSWORD NOW
+  // Until schema v6 an account was named by a mobile number and nothing was
+  // checked: typing the number WAS logging in. That is defensible while the
+  // ledger never leaves the device. It stops being defensible the moment the
+  // owner can see who signed up and what they paid, because "9327198035 bought
+  // Pro" is worth nothing as a record if anybody can type that number.
+  //
+  // The password is stored as PBKDF2-HMAC-SHA256 with a per-account random salt,
+  // 120,000 rounds — double the app-lock PIN's count. A password is typed once a
+  // week rather than at every launch, so the extra ~80 ms costs the honest user
+  // nothing, and unlike a six-digit PIN a weak password is genuinely guessable
+  // from a stolen database file. Per-account salts mean two people who pick the
+  // same password do not get the same hash.
+  //
+  // The rounds only slow down someone holding the file. Someone holding the
+  // keyboard is stopped by `pw_fails` / `pw_locked_until`, which is the same
+  // doubling lockout `checkPin` uses.
+  //
+  // Credentials are read with raw queries and never travel through UserAccount.
+  // That is deliberate: the model is handed to the UI, put in Provider, and
+  // logged in error paths, and a hash has no business being in any of those.
+
+  static const _pwRounds = 120000;
+  static const _resetWindow = Duration(minutes: 30);
+
+  /// Deliberately loose. The address only has to be one the person can receive
+  /// mail at; this app is in no position to judge whether a domain is real, and
+  /// a regex that rejects a valid unusual address rejects a paying customer.
+  static bool validEmail(String raw) =>
+      RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(raw.trim());
+
+  static String normEmail(String raw) => raw.trim().toLowerCase();
+
+  /// Null when the password is acceptable, otherwise the sentence to show.
+  ///
+  /// Eight characters and not one of the obvious ones. No forced symbol or
+  /// capital: those rules push people to `Password1!` and a sticky note, and the
+  /// thing actually protecting this account is the lockout plus 120,000 rounds.
+  static String? passwordProblem(String pw) {
+    if (pw.length < 8) return 'Use at least 8 characters.';
+    if (pw.trim().isEmpty) return 'A password of only spaces is not a password.';
+    const tooCommon = {
+      'password', '12345678', '123456789', '1234567890', 'qwerty123', 'iloveyou',
+      'abc12345', '11111111', '00000000', 'password1', 'sitebahi', 'admin123',
+    };
+    if (tooCommon.contains(pw.toLowerCase())) {
+      return 'That password is one of the first anybody tries. Pick another.';
+    }
+    return null;
+  }
+
+  /// PBKDF2-HMAC-SHA256, one output block. Public so a test can prove the same
+  /// password with a different salt lands somewhere else.
+  static String pwDigest(String password, String salt) =>
+      _pbkdf2(password, salt, _pwRounds);
+
+  static String _newSalt() => base64Url.encode(List<int>.generate(16, (_) => _rand.nextInt(256)));
+
+  /// Creates the account. Name and password are collected before the address, in
+  /// that order, because that is the order the sign-up screen asks for them.
+  Future<AuthResult> signUpWithEmail({
+    required String name,
+    required String email,
+    required String password,
+    String? phone,
+  }) async {
+    if (name.trim().length < 2) {
+      return const AuthResult.fail(AuthFailure.unknown, 'Enter your name so your reports can carry it.');
+    }
+    if (!validEmail(email)) return const AuthResult.fail(AuthFailure.invalidEmail);
+    final problem = passwordProblem(password);
+    if (problem != null) return AuthResult.fail(AuthFailure.weakPassword, problem);
+
+    final who = normEmail(email);
+    if (await byEmail(who) != null) return const AuthResult.fail(AuthFailure.accountExists);
+
+    final salt = _newSalt();
+    final t = nowMs();
+    final user = UserAccount(
+      id: newId(),
+      phone: phone == null || phone.isEmpty ? null : _normPhone(phone),
+      email: who,
+      name: name.trim(),
+      authProvider: 'email',
+      createdAt: t,
+      lastLoginAt: t,
+    );
+    await _d.transaction((tx) async {
+      await tx.insert('users', {
+        ...user.toMap(),
+        'pw_hash': pwDigest(password, salt),
+        'pw_salt': salt,
+        'pw_set_at': t,
+      });
+      await writeAudit(tx, userId: user.id, action: 'auth.signup', detail: 'email');
+    });
+    await _settings.set(SKey.activeUserId, user.id);
+    await ensureSubscription(user.id);
+    // The owner's copy. Without this line the owner cannot answer "is anyone
+    // actually using it?" — see lib/services/cloud_ledger.dart.
+    await CloudLedger.record(CloudEventKind.signup,
+        accountId: user.id, phone: user.phone, extra: {'via': 'email'});
+    return AuthResult.ok(user);
+  }
+
+  /// Signs in. The five failure answers are all different sentences on screen,
+  /// because "wrong password", "no such account" and "locked for 30 seconds" need
+  /// three different next actions from the person reading them.
+  Future<AuthResult> logInWithEmail({required String email, required String password}) async {
+    if (!validEmail(email)) return const AuthResult.fail(AuthFailure.invalidEmail);
+    final who = normEmail(email);
+
+    final rows = await _d.query('users',
+        columns: ['id', 'pw_hash', 'pw_salt', 'pw_fails', 'pw_locked_until'],
+        where: 'email = ?',
+        whereArgs: [who],
+        limit: 1);
+    if (rows.isEmpty) return const AuthResult.fail(AuthFailure.noAccount);
+
+    final id = asStr(rows.first['id']);
+    final until = asIntOrNull(rows.first['pw_locked_until']) ?? 0;
+    final now = nowMs();
+    if (until > now) return AuthResult.locked(((until - now) / 1000).ceil());
+
+    final hash = rows.first['pw_hash'] as String?;
+    final salt = rows.first['pw_salt'] as String?;
+    // An account from before v6. The ledger is intact and the person is entitled
+    // to it; they simply have nothing to be checked against. Locking them out on
+    // an app update is not an option.
+    if (hash == null || hash.isEmpty || salt == null) {
+      return const AuthResult.fail(AuthFailure.needsPassword);
+    }
+
+    if (pwDigest(password, salt) != hash) {
+      final fails = (asIntOrNull(rows.first['pw_fails']) ?? 0) + 1;
+      final patch = <String, Object?>{'pw_fails': fails};
+      var wait = 0;
+      if (fails >= 5) {
+        final steps = fails - 5;
+        final waitMs = (30000 * (1 << (steps > 5 ? 5 : steps))).clamp(30000, 900000);
+        patch['pw_locked_until'] = now + waitMs;
+        wait = (waitMs / 1000).ceil();
+      }
+      await _d.update('users', patch, where: 'id = ?', whereArgs: [id]);
+      await writeAudit(_d, userId: id, action: 'auth.badPassword', detail: 'try $fails');
+      return wait > 0 ? AuthResult.locked(wait) : const AuthResult.fail(AuthFailure.wrongPassword);
+    }
+
+    await _d.update('users', {'pw_fails': 0, 'pw_locked_until': null, 'last_login_at': now},
+        where: 'id = ?', whereArgs: [id]);
+    await _settings.set(SKey.activeUserId, id);
+    await writeAudit(_d, userId: id, action: 'auth.login', detail: 'email');
+    await ensureSubscription(id);
+    final user = (await byId(id))!;
+    await CloudLedger.record(CloudEventKind.login,
+        accountId: id, phone: user.phone, extra: {'via': 'email'});
+    return AuthResult.ok(user);
+  }
+
+  Future<bool> hasPassword(String userId) async {
+    final rows = await _d.query('users', columns: ['pw_hash'], where: 'id = ?', whereArgs: [userId], limit: 1);
+    return rows.isNotEmpty && (rows.first['pw_hash'] as String? ?? '').isNotEmpty;
+  }
+
+  /// Sets or replaces the password, and clears any lockout with it — a person who
+  /// has just proved who they are should not still be serving out a wait.
+  Future<AuthResult> setPassword({required String userId, required String password}) async {
+    final problem = passwordProblem(password);
+    if (problem != null) return AuthResult.fail(AuthFailure.weakPassword, problem);
+    final salt = _newSalt();
+    await _d.update(
+      'users',
+      {
+        'pw_hash': pwDigest(password, salt),
+        'pw_salt': salt,
+        'pw_set_at': nowMs(),
+        'pw_fails': 0,
+        'pw_locked_until': null,
+        // A used reset cannot be used twice.
+        'pw_reset_hash': null,
+        'pw_reset_salt': null,
+        'pw_reset_expires': null,
+        'pw_reset_fails': 0,
+      },
+      where: 'id = ?',
+      whereArgs: [userId],
+    );
+    await writeAudit(_d, userId: userId, action: 'auth.passwordSet');
+    final u = await byId(userId);
+    return u == null ? const AuthResult.fail(AuthFailure.noAccount) : AuthResult.ok(u);
+  }
+
+  /// Changes the password from inside Settings, where the current one is known.
+  /// Checking it again here matters: without that check an unlocked phone left on
+  /// a table is a password change, and a password change is a locked-out owner.
+  Future<AuthResult> changePassword({
+    required String userId,
+    required String current,
+    required String next,
+  }) async {
+    final rows = await _d.query('users',
+        columns: ['pw_hash', 'pw_salt'], where: 'id = ?', whereArgs: [userId], limit: 1);
+    if (rows.isEmpty) return const AuthResult.fail(AuthFailure.noAccount);
+    final hash = rows.first['pw_hash'] as String?;
+    final salt = rows.first['pw_salt'] as String?;
+    if (hash != null && hash.isNotEmpty && salt != null && pwDigest(current, salt) != hash) {
+      return const AuthResult.fail(AuthFailure.wrongPassword);
+    }
+    return setPassword(userId: userId, password: next);
+  }
+
+  // ----- forgotten password ------------------------------------------------
+  //
+  // Two ways in, and the app uses whichever one actually exists on the build —
+  // see lib/services/password_reset.dart for why that is not a compromise. The
+  // stored code is hashed exactly like a password, so a stolen database file does
+  // not hand over a live reset.
+
+  /// Starts a reset. Generates a six-digit code, keeps only its hash, and hands
+  /// the code to [ResetMailer.mailer] if there is one.
+  Future<ResetStart> beginPasswordReset(String email) async {
+    final who = normEmail(email);
+    final user = await byEmail(who);
+    if (user == null) return ResetStart(ResetRoute.noAccount, who);
+
+    final code = (100000 + _rand.nextInt(900000)).toString();
+    final salt = _newSalt();
+    await _d.update(
+      'users',
+      {
+        'pw_reset_hash': pwDigest(code, salt),
+        'pw_reset_salt': salt,
+        'pw_reset_expires': nowMs() + _resetWindow.inMilliseconds,
+        'pw_reset_fails': 0,
+      },
+      where: 'id = ?',
+      whereArgs: [user.id],
+    );
+    await writeAudit(_d, userId: user.id, action: 'auth.resetRequested');
+
+    final mailer = ResetMailer.mailer;
+    if (mailer == null) return ResetStart(ResetRoute.askOwner, who);
+    try {
+      await mailer.send(email: who, code: code, appName: AppConfig.appName);
+      return ResetStart(ResetRoute.mailed, who);
+    } catch (_) {
+      // Said plainly rather than swallowed: "check your email" when no mail went
+      // out leaves somebody watching an inbox for half an hour.
+      return ResetStart(ResetRoute.mailFailed, who);
+    }
+  }
+
+  /// Finishes a reset with either code — the six digits from the email, or the
+  /// eight characters the owner minted. Both are bound to this one address.
+  ///
+  /// On success the person is signed in, because the alternative is showing a
+  /// success message and then a login screen asking for the password they have
+  /// just this second invented.
+  Future<AuthResult> completePasswordReset({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    final who = normEmail(email);
+    final problem = passwordProblem(newPassword);
+    if (problem != null) return AuthResult.fail(AuthFailure.weakPassword, problem);
+
+    final rows = await _d.query('users',
+        columns: ['id', 'pw_reset_hash', 'pw_reset_salt', 'pw_reset_expires', 'pw_reset_fails'],
+        where: 'email = ?',
+        whereArgs: [who],
+        limit: 1);
+    if (rows.isEmpty) return const AuthResult.fail(AuthFailure.noAccount);
+    final id = asStr(rows.first['id']);
+
+    // The owner's signed code first, and it stands on its own: it needs no stored
+    // row, which is what makes it work on a phone that has never been online.
+    if (PasswordReset.verifyOwnerCode(code: code, email: who)) {
+      final done = await setPassword(userId: id, password: newPassword);
+      if (done.ok) await _afterReset(id, 'owner');
+      return done.ok ? AuthResult.ok((await byId(id))!) : done;
+    }
+
+    final hash = rows.first['pw_reset_hash'] as String?;
+    final salt = rows.first['pw_reset_salt'] as String?;
+    final expires = asIntOrNull(rows.first['pw_reset_expires']) ?? 0;
+    final fails = asIntOrNull(rows.first['pw_reset_fails']) ?? 0;
+    if (hash == null || salt == null || expires <= nowMs() || fails >= 5) {
+      return const AuthResult.fail(AuthFailure.badResetCode);
+    }
+    if (pwDigest(code.trim(), salt) != hash) {
+      await _d.update('users', {'pw_reset_fails': fails + 1}, where: 'id = ?', whereArgs: [id]);
+      return const AuthResult.fail(AuthFailure.badResetCode);
+    }
+
+    final done = await setPassword(userId: id, password: newPassword);
+    if (done.ok) await _afterReset(id, 'email');
+    return done;
+  }
+
+  /// Signs the person in and tells the owner's copy that a reset happened. The
+  /// event is worth recording: a burst of them is either a support problem or
+  /// somebody working through a list of addresses.
+  Future<void> _afterReset(String userId, String via) async {
+    await _settings.set(SKey.activeUserId, userId);
+    await writeAudit(_d, userId: userId, action: 'auth.passwordReset', detail: via);
+    final u = await byId(userId);
+    await CloudLedger.record(CloudEventKind.login,
+        accountId: userId, phone: u?.phone, extra: {'via': 'reset-$via'});
   }
 
   // ----- app lock ----------------------------------------------------------
@@ -256,17 +644,23 @@ class AccountRepo {
 
   /// Derives the stored digest. Public only so a test can prove that the same
   /// PIN with a different salt lands somewhere else.
-  static String pinDigest(String pin, String salt) {
-    // PBKDF2 proper: the PRF is HMAC-SHA256, the password is the PIN, and one
-    // output block is enough (dkLen 32 = hLen), so what gets appended to the
-    // salt for the first block is INT_32_BE(1). Those four bytes are written as
-    // a list rather than as escapes inside a string literal because an inline
-    // NUL is legal Dart but makes the whole file read as binary to grep and to
-    // anything else that scans the tree.
-    final hmac = Hmac(sha256, utf8.encode(pin));
+  static String pinDigest(String pin, String salt) => _pbkdf2(pin, salt, _pinRounds);
+
+  /// PBKDF2 proper: the PRF is HMAC-SHA256, the password is [secret], and one
+  /// output block is enough (dkLen 32 = hLen), so what gets appended to the salt
+  /// for the first block is INT_32_BE(1). Those four bytes are written as a list
+  /// rather than as escapes inside a string literal because an inline NUL is
+  /// legal Dart but makes the whole file read as binary to grep and to anything
+  /// else that scans the tree.
+  ///
+  /// Shared by the app-lock PIN and the account password at different round
+  /// counts. One implementation, so a mistake in it cannot be fixed in one place
+  /// and left standing in the other.
+  static String _pbkdf2(String secret, String salt, int rounds) {
+    final hmac = Hmac(sha256, utf8.encode(secret));
     var block = hmac.convert(<int>[...utf8.encode(salt), 0, 0, 0, 1]).bytes;
     final out = List<int>.from(block);
-    for (var i = 1; i < _pinRounds; i++) {
+    for (var i = 1; i < rounds; i++) {
       block = hmac.convert(block).bytes;
       for (var j = 0; j < out.length; j++) {
         out[j] ^= block[j];
