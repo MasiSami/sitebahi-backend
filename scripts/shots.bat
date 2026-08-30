@@ -73,8 +73,13 @@ if errorlevel 1 (
 echo.
 echo  [2/2] Done.
 echo.
-for /f %%c in ('dir /b store\play\screenshots\*.png 2^>nul ^| find /c /v ""') do set "NPLAY=%%c"
-for /f %%c in ('dir /b store\appstore\screenshots\*.png 2^>nul ^| find /c /v ""') do set "NIOS=%%c"
+REM Full path to find.exe on purpose. Started from a Git Bash shell, PATH puts
+REM Git's own GNU find first, and that one treats "/c /v" as directories to walk:
+REM the counts come out wrong and it prints a screenful of "Permission denied"
+REM from C:\$Recycle.Bin and the SQL Server folders on the way.
+set "FIND=%SystemRoot%\System32\find.exe"
+for /f %%c in ('dir /b store\play\screenshots\*.png 2^>nul ^| "%FIND%" /c /v ""') do set "NPLAY=%%c"
+for /f %%c in ('dir /b store\appstore\screenshots\*.png 2^>nul ^| "%FIND%" /c /v ""') do set "NIOS=%%c"
 echo   Play      %NPLAY% files  1080x2160  store\play\screenshots\
 echo   App Store %NIOS% files  1290x2796  store\appstore\screenshots\
 echo.
