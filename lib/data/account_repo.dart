@@ -17,6 +17,8 @@ import 'package:sqflite/sqflite.dart';
 import '../core/config.dart';
 import '../core/db.dart';
 import '../core/models.dart';
+import '../services/cloud_ledger.dart';
+import '../services/coupon_mint.dart';
 
 class SettingsRepo {
   const SettingsRepo();
@@ -172,6 +174,11 @@ class AccountRepo {
       await _settings.set(SKey.activeUserId, merged.id);
       await writeAudit(_d, userId: merged.id, action: 'auth.login', detail: provider);
       await ensureSubscription(merged.id);
+      // The audit row above is local and private to this device. This one is
+      // the owner's copy, and it is the only reason they can answer "is anyone
+      // actually using it?" — see lib/services/cloud_ledger.dart.
+      await CloudLedger.record(CloudEventKind.login,
+          accountId: merged.id, phone: merged.phone, extra: {'via': provider});
       return AuthResult.ok(merged);
     }
 
@@ -191,6 +198,8 @@ class AccountRepo {
     });
     await _settings.set(SKey.activeUserId, user.id);
     await ensureSubscription(user.id);
+    await CloudLedger.record(CloudEventKind.signup,
+        accountId: user.id, phone: user.phone, extra: {'via': provider});
     return AuthResult.ok(user);
   }
 
@@ -206,12 +215,20 @@ class AccountRepo {
 
   /// Wipes the account and every row it owns. Used by "Delete my account".
   Future<void> deleteAccount(String userId) async {
+    // Read before the delete: the tombstone below needs the number, and in one
+    // more statement there will be no row to read it from.
+    final phone = (await byId(userId))?.phone;
     await _d.transaction((tx) async {
       await tx.delete('coupon_redemptions', where: 'user_id = ?', whereArgs: [userId]);
       await tx.delete('payments', where: 'user_id = ?', whereArgs: [userId]);
       await tx.delete('subscriptions', where: 'user_id = ?', whereArgs: [userId]);
       await tx.delete('users', where: 'id = ?', whereArgs: [userId]);
     });
+    // Anything still queued is dropped rather than sent — a deletion that first
+    // uploads the history it is deleting is not a deletion. What replaces it is
+    // a single tombstone, which is what lets the owner's copy be purged too.
+    await CloudLedger.forget(userId);
+    await CloudLedger.record(CloudEventKind.accountDeleted, accountId: userId, phone: phone);
     await _settings.set(SKey.activeUserId, '');
   }
 
@@ -402,6 +419,18 @@ class AccountRepo {
         entity: 'subscriptions',
         entityId: current.id,
         detail: '$source • $months month(s) • till ${expires.toIso8601String()}');
+    // The owner's copy. `months` and the expiry go with it because "who is Pro"
+    // is a useless answer without "until when" — that is the difference between
+    // a renewal reminder they can send and a guess.
+    await CloudLedger.record(CloudEventKind.proActivated,
+        accountId: userId,
+        phone: (await byId(userId))?.phone,
+        extra: {
+          'source': source,
+          'months': months,
+          'until': expires.millisecondsSinceEpoch,
+          if (paymentId != null) 'payment': paymentId,
+        });
     return (await subscription(userId));
   }
 
@@ -430,6 +459,10 @@ class AccountRepo {
     );
     await _settings.set('${SKey.trialUsed}_$userId', '1');
     await writeAudit(_d, userId: userId, action: 'subscription.trial', detail: '${AppConfig.trialDays} days');
+    await CloudLedger.record(CloudEventKind.trialStarted,
+        accountId: userId,
+        phone: (await byId(userId))?.phone,
+        extra: {'days': AppConfig.trialDays, 'until': expires.millisecondsSinceEpoch});
     return (ok: true, message: '${AppConfig.trialDays}-day Pro trial started.');
   }
 
@@ -439,19 +472,79 @@ class AccountRepo {
     final code = rawCode.trim().toUpperCase();
     if (code.isEmpty) return const CouponCheck.invalid('Enter a coupon code.');
 
-    final rows = await _d.query('coupons', where: 'code = ?', whereArgs: [code], limit: 1);
-    if (rows.isEmpty) return const CouponCheck.invalid('This coupon code is not valid.');
+    var rows = await _d.query('coupons', where: 'code = ?', whereArgs: [code], limit: 1);
+    if (rows.isEmpty) {
+      // Not a row, so try it as a signed code minted for this account's email.
+      // On success it is written into `coupons` as a one-use row, and from there
+      // every rule below — active, expired, exhausted, once per account — and the
+      // redemption write in confirmPayment apply to it unchanged. That is the
+      // whole reason for materialising it instead of returning a floating object.
+      final materialised = await _materialiseSignedCoupon(code, userId);
+      if (materialised == null) return const CouponCheck.invalid('This coupon code is not valid.');
+      rows = await _d.query('coupons', where: 'code = ?', whereArgs: [materialised], limit: 1);
+      if (rows.isEmpty) return const CouponCheck.invalid('This coupon code is not valid.');
+    }
     final c = Coupon.fromMap(rows.first);
+
+    // The binding is re-checked on the ROW, not just on the signature. The first
+    // account to type a signed code materialises it into `coupons`, and from then
+    // on every lookup is an ordinary table hit — so without this the second
+    // person to type the same code would sail straight past the email check that
+    // is the entire point of it.
+    if ((c.boundEmail ?? '').isNotEmpty) {
+      final mine = CouponMint.normaliseEmail((await byId(userId))?.email ?? '');
+      if (mine != c.boundEmail) return const CouponCheck.invalid('This coupon code is not valid.');
+    }
 
     if (!c.active) return const CouponCheck.invalid('This coupon is no longer active.');
     if (c.expired) return const CouponCheck.invalid('This coupon has expired.');
-    if (c.exhausted) return const CouponCheck.invalid('This coupon has reached its redemption limit.');
 
+    // Asked before exhaustion, because for a one-use personal coupon the two are
+    // the same event and "you have already used this" is the true sentence.
+    // "Reached its redemption limit" is then reserved for the case it describes:
+    // a shared coupon somebody else finished.
     final used = await _d.query('coupon_redemptions',
-        where: 'code = ? AND user_id = ?', whereArgs: [code, userId], limit: 1);
+        where: 'code = ? AND user_id = ?', whereArgs: [c.code, userId], limit: 1);
     if (used.isNotEmpty) return const CouponCheck.invalid('You have already used this coupon.');
 
+    if (c.exhausted) return const CouponCheck.invalid('This coupon has reached its redemption limit.');
+
     return CouponCheck.valid(c);
+  }
+
+  /// Verifies a signed discount code against this account's email and, if it
+  /// checks out, stores it as a single-use coupon row. Returns the stored code,
+  /// or null when the code does not verify.
+  ///
+  /// An account with no email can never redeem one: the address is inside the
+  /// signature, so there is nothing to check against.
+  Future<String?> _materialiseSignedCoupon(String typed, String userId) async {
+    final user = await byId(userId);
+    final email = user?.email;
+    if (email == null || email.isEmpty) return null;
+
+    final grant = CouponMint.verify(code: typed, email: email);
+    if (grant == null) return null;
+    if (grant.expired) return null;
+
+    await _d.insert(
+      'coupons',
+      {
+        'code': grant.code,
+        'percent': grant.percent,
+        'label': 'Personal ${grant.percent}% discount',
+        'expires_at': grant.expiresAt.millisecondsSinceEpoch,
+        'max_redemptions': 1,
+        'redeemed_count': 0,
+        'active': 1,
+        'bound_email': CouponMint.normaliseEmail(email),
+        'created_at': nowMs(),
+      },
+      // Typed a second time before finishing the payment: keep the row that is
+      // already there, complete with whatever it has recorded.
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    return grant.code;
   }
 
   Future<List<Coupon>> listCoupons() async {
@@ -672,6 +765,21 @@ class AccountRepo {
       return (ok: false, message: 'This payment is no longer waiting for a UTR. Start a new one.');
     }
     await writeAudit(_d, action: 'payment.utr_submitted', entity: 'payments', entityId: paymentId, detail: clean);
+    // The one event that asks the owner to do something rather than just telling
+    // them something happened: a buyer is now waiting for a code. The UTR rides
+    // along because it is what the owner searches their bank statement for.
+    final pay = await payment(paymentId);
+    if (pay != null) {
+      await CloudLedger.record(CloudEventKind.paymentClaimed,
+          accountId: pay.userId,
+          phone: (await byId(pay.userId))?.phone,
+          extra: {
+            'payment': paymentId,
+            'utr': clean,
+            'months': pay.months,
+            'paise': pay.payablePaise,
+          });
+    }
     return (ok: true, message: 'UTR recorded.');
   }
 
@@ -703,6 +811,20 @@ class AccountRepo {
     }
     await _activatePro(userId: p.userId, months: p.months, source: 'payment', paymentId: paymentId);
     await writeAudit(_d, userId: p.userId, action: 'payment.success', entity: 'payments', entityId: paymentId);
+    // Deliberately recorded as well as the proActivated event that _activatePro
+    // just queued: one says the plan turned on, this one says the money was
+    // real. They come apart when a trial or a courtesy grant is what turned Pro
+    // on, and the owner's books care about the difference.
+    await CloudLedger.record(CloudEventKind.paymentConfirmed,
+        accountId: p.userId,
+        phone: (await byId(p.userId))?.phone,
+        extra: {
+          'payment': paymentId,
+          'paise': p.payablePaise,
+          'months': p.months,
+          if (p.utr != null) 'utr': p.utr,
+          if (p.couponCode != null) 'coupon': p.couponCode,
+        });
     return (ok: true, message: 'Pro activated.');
   }
 

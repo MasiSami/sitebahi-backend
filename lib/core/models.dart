@@ -318,6 +318,10 @@ class Coupon {
   final int redeemedCount;
   final bool active;
 
+  /// Set when the coupon was minted for one person. The account redeeming it
+  /// must own this address; see AccountRepo.checkCoupon.
+  final String? boundEmail;
+
   const Coupon({
     required this.code,
     required this.percent,
@@ -326,6 +330,7 @@ class Coupon {
     this.maxRedemptions = 1,
     this.redeemedCount = 0,
     this.active = true,
+    this.boundEmail,
   });
 
   factory Coupon.fromMap(Map<String, Object?> m) => Coupon(
@@ -336,6 +341,7 @@ class Coupon {
         maxRedemptions: asInt(m['max_redemptions'], 1),
         redeemedCount: asInt(m['redeemed_count']),
         active: asBool(m['active']),
+        boundEmail: m['bound_email'] as String?,
       );
 
   bool get expired => expiresAt != null && DateTime.now().millisecondsSinceEpoch > expiresAt!;

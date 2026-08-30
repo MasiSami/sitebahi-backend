@@ -25,7 +25,7 @@ import 'package:sqflite/sqflite.dart' as mobile;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const kDbName = 'sitebahi.db';
-const kDbVersion = 4;
+const kDbVersion = 5;
 
 final _rand = Random.secure();
 
@@ -152,6 +152,11 @@ class AppDb {
     }
     if (from < 4) {
       for (final stmt in _schemaV4) {
+        await d.execute(stmt);
+      }
+    }
+    if (from < 5) {
+      for (final stmt in _schemaV5) {
         await d.execute(stmt);
       }
     }
@@ -715,29 +720,53 @@ const _schemaV4 = <String>[
   'CREATE UNIQUE INDEX ux_pay_utr ON payments(utr) WHERE utr IS NOT NULL',
 ];
 
+// ---------------------------------------------------------------------------
+// SCHEMA v5 — take the guessable launch coupons back out
+// ---------------------------------------------------------------------------
+
+/// SITEBAHI20 / SITEBAHI50 / SITEBAHI100 / WELCOME20 shipped in every install as
+/// ordinary rows. Anyone who typed the name of the app followed by 100 got the
+/// paid tier for nothing, and because a ₹0 payable needs no gateway and no UTR,
+/// no trace of it ever reached the owner. Replaced by signed, email-bound codes
+/// (lib/services/coupon_mint.dart), which is why there is nothing to insert here.
+///
+/// A row that somebody has already redeemed is left alone. Deleting it would
+/// cascade `coupon_redemptions` away and the code would come back to life for
+/// that account; worse, a Pro subscription bought with it would lose the only
+/// record of what it was discounted with. Deactivating is enough — the coupon
+/// stops being usable, and the history stays readable.
+const _schemaV5 = <String>[
+  // A signed code is checked once and then stored as an ordinary row so the
+  // redemption machinery can own it. Without this column that store would throw
+  // the binding away: the next account to type the same code would get a plain
+  // table hit and never be asked whose code it is. It is the row's memory of who
+  // the coupon was minted for.
+  'ALTER TABLE coupons ADD COLUMN bound_email TEXT',
+  '''
+  DELETE FROM coupons
+   WHERE code IN ('SITEBAHI20', 'SITEBAHI50', 'SITEBAHI100', 'WELCOME20')
+     AND redeemed_count = 0
+     AND code NOT IN (SELECT code FROM coupon_redemptions)''',
+  '''
+  UPDATE coupons SET active = 0
+   WHERE code IN ('SITEBAHI20', 'SITEBAHI50', 'SITEBAHI100', 'WELCOME20')''',
+];
+
 Future<void> _seedV1(Database d) async {
   final t = nowMs();
 
-  // Launch coupons. 100% exists so you can hand out free access without
-  // touching a payment gateway at all.
-  const seeded = [
-    ('SITEBAHI20', 20, 'Launch offer — 20% off', 500),
-    ('SITEBAHI50', 50, 'Festive offer — 50% off', 200),
-    ('SITEBAHI100', 100, 'Complimentary access — 100% off', 50),
-    ('WELCOME20', 20, 'Welcome 20% off', 1000),
-  ];
-  for (final (code, pct, label, max) in seeded) {
-    await d.insert('coupons', {
-      'code': code,
-      'percent': pct,
-      'label': label,
-      'expires_at': DateTime(DateTime.now().year + 2, 12, 31).millisecondsSinceEpoch,
-      'max_redemptions': max,
-      'redeemed_count': 0,
-      'active': 1,
-      'created_at': t,
-    });
-  }
+  // No coupons are seeded, on purpose.
+  //
+  // This used to insert SITEBAHI20 / SITEBAHI50 / SITEBAHI100 / WELCOME20 into
+  // every install. A guessable name on a 100%-off coupon is not a discount, it
+  // is a free copy of the app for anyone who types the obvious thing — and
+  // because a ₹0 payable activates Pro with no gateway to refuse it and no UTR
+  // to check, the owner would never even find out. Schema v5 deletes them from
+  // installs that already have them.
+  //
+  // Discounts are now minted one at a time, bound to one email address and
+  // signed, by lib/services/coupon_mint.dart. Nothing has to be seeded for that
+  // to work: there is no list of valid codes to seed.
 
   for (final (k, v) in const [
     ('theme_mode', 'system'),
