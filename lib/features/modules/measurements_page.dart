@@ -502,13 +502,13 @@ class _MeasurementFormState extends State<_MeasurementForm> {
         Gap.m,
         SbCard(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          color: AppColor.primaryTint,
+          color: Tint.primary(context),
           child: Row(
             children: [
               Expanded(child: Text('Result', style: Theme.of(context).textTheme.titleSmall)),
               Text(
                 '${Fmt.qty(_result)} $unit',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(color: AppColor.primaryDark),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Tint.onPrimary(context)),
               ),
             ],
           ),

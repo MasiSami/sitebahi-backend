@@ -115,7 +115,7 @@ class SectionTitle extends StatelessWidget {
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 18, color: AppColor.primary),
+            Icon(icon, size: 18, color: Tint.onPrimary(context)),
             Gap.s,
           ],
           Expanded(
@@ -171,6 +171,8 @@ class StatusPill extends StatelessWidget {
         color: dark ? tone.color.withValues(alpha: .18) : tone.tint,
         borderRadius: R.rChip,
       ),
+      // The dot stays the saturated tone; the label does not — at 10.5px it needs
+      // 4.5:1, and tone.color manages 3.0:1 on its own light tint.
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -181,7 +183,7 @@ class StatusPill extends StatelessWidget {
             style: TextStyle(
               fontSize: dense ? 10.5 : 11.5,
               fontWeight: FontWeight.w600,
-              color: dark ? tone.color : tone.color,
+              color: tone.ink(context),
               letterSpacing: .1,
             ),
           ),
@@ -202,6 +204,11 @@ class TagChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final th = Theme.of(context);
     final c = color ?? th.colorScheme.onSurfaceVariant;
+    // The wash stays the caller's colour; the 11.5px label and 12px glyph take
+    // its readable counterpart. A semantic green on its own 10% wash is 3.0:1,
+    // and this text is far too small for that. A caller that already hands in a
+    // resolved ink (the default onSurfaceVariant) keeps it.
+    final ink = Tint.inkOf(context, c);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
@@ -211,8 +218,8 @@ class TagChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon != null) ...[Icon(icon, size: 12, color: c), const SizedBox(width: 4)],
-          Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c)),
+          if (icon != null) ...[Icon(icon, size: 12, color: ink), const SizedBox(width: 4)],
+          Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: ink)),
         ],
       ),
     );
@@ -228,7 +235,7 @@ class ProChip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(colors: [AppColor.primary, Color(0xFFFB923C)]),
+          gradient: const LinearGradient(colors: [AppColor.primaryDeep, Color(0xFF9A3412)]),
           borderRadius: R.rChip,
         ),
         child: Row(
@@ -373,6 +380,7 @@ class MiniProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = (percent / 100).clamp(0.0, 1.0);
     final c = color ?? (percent >= 100 ? AppColor.success : AppColor.primary);
+    final ink = Tint.inkOf(context, c);
     final bar = ClipRRect(
       borderRadius: BorderRadius.circular(height),
       child: LinearProgressIndicator(
@@ -388,7 +396,7 @@ class MiniProgress extends StatelessWidget {
         Expanded(child: bar),
         Gap.s,
         Text(Fmt.pct(percent),
-            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c)),
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: ink)),
       ],
     );
   }
@@ -678,7 +686,6 @@ class ChipRow<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: padding,
@@ -692,11 +699,11 @@ class ChipRow<T> extends StatelessWidget {
                 label: Text(label),
                 onSelected: (_) => onChanged(v),
                 showCheckmark: false,
-                selectedColor: dark ? const Color(0xFF3A2412) : AppColor.primaryTint,
+                selectedColor: Tint.primary(context),
                 labelStyle: TextStyle(
                   fontSize: 12.5,
                   fontWeight: v == value ? FontWeight.w600 : FontWeight.w500,
-                  color: v == value ? AppColor.primaryDark : Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: v == value ? Tint.onPrimary(context) : Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
                 side: BorderSide(
                   color: v == value ? AppColor.primary : Theme.of(context).colorScheme.outline,
@@ -839,7 +846,7 @@ class EmptyState extends StatelessWidget {
                 color: AppColor.primary.withValues(alpha: .10),
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: compact ? 24 : 30, color: AppColor.primary),
+              child: Icon(icon, size: compact ? 24 : 30, color: Tint.onPrimary(context)),
             ),
             Gap.l,
             Text(title, textAlign: TextAlign.center, style: th.textTheme.titleMedium),
@@ -867,10 +874,10 @@ class LoadingState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SizedBox(
+            SizedBox(
               width: 26,
               height: 26,
-              child: CircularProgressIndicator(strokeWidth: 2.6, color: AppColor.primary),
+              child: CircularProgressIndicator(strokeWidth: 2.6, color: Tint.onPrimary(context)),
             ),
             if (message != null) ...[Gap.m, Text(message!, style: Theme.of(context).textTheme.bodySmall)],
           ],
@@ -920,20 +927,19 @@ class LockedBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return SbCard(
-      color: dark ? const Color(0xFF2A1B0E) : AppColor.primaryTint,
+      color: Tint.primary(context),
       borderColor: AppColor.primary.withValues(alpha: .35),
       padding: const EdgeInsets.all(14),
       child: Row(
         children: [
-          const Icon(Icons.workspace_premium_rounded, color: AppColor.primaryDark, size: 22),
+          Icon(Icons.workspace_premium_rounded, color: Tint.onPrimary(context), size: 22),
           Gap.m,
           Expanded(
             child: Text(
               message,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: dark ? const Color(0xFFFFD5B5) : AppColor.primaryDark,
+                    color: Tint.onPrimary(context),
                     fontWeight: FontWeight.w500,
                   ),
             ),
@@ -991,7 +997,7 @@ Future<bool> confirm(
         TextButton(onPressed: () => Navigator.pop(c, false), child: Text(no)),
         FilledButton(
           onPressed: () => Navigator.pop(c, true),
-          style: destructive ? FilledButton.styleFrom(backgroundColor: AppColor.danger) : null,
+          style: destructive ? FilledButton.styleFrom(backgroundColor: AppColor.dangerDeep) : null,
           child: Text(yes),
         ),
       ],
@@ -1099,7 +1105,7 @@ Future<T?> showActionSheet<T>(
             title: Text(a.label,
                 style: TextStyle(
                   fontWeight: FontWeight.w500,
-                  color: a.destructive ? AppColor.danger : null,
+                  color: a.destructive ? Tint.onDanger(context) : null,
                 )),
             subtitle: a.note == null ? null : Text(a.note!),
             onTap: () => Navigator.pop(c, a.value),
@@ -1185,7 +1191,7 @@ class Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? AppColor.primary;
+    final c = color ?? Tint.onPrimary(context);
     return Container(
       width: size,
       height: size,

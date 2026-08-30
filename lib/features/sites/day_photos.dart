@@ -170,11 +170,11 @@ class _DayPhotoStripState extends State<DayPhotoStrip> {
                   width: 34,
                   height: 34,
                   alignment: Alignment.center,
-                  decoration: BoxDecoration(color: AppColor.primaryTint, borderRadius: R.rInput),
+                  decoration: BoxDecoration(color: Tint.primary(context), borderRadius: R.rInput),
                   child: Icon(
                     widget.locked ? Icons.photo_outlined : Icons.add_a_photo_outlined,
                     size: 17,
-                    color: AppColor.primaryDark,
+                    color: Tint.onPrimary(context),
                   ),
                 ),
                 Gap.m,
@@ -189,7 +189,7 @@ class _DayPhotoStripState extends State<DayPhotoStrip> {
                     maxLines: 2,
                   ),
                 ),
-                if (!widget.locked) const Icon(Icons.chevron_right_rounded, size: 18, color: AppColor.faint),
+                if (!widget.locked) Icon(Icons.chevron_right_rounded, size: 18, color: Tint.faint(context)),
               ],
             ),
           )
@@ -227,7 +227,7 @@ class _AddTile extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             borderRadius: R.rInput,
-            color: AppColor.primaryTint,
+            color: Tint.primary(context),
             border: Border.all(color: AppColor.primary.withValues(alpha: .3)),
           ),
           child: busy
@@ -235,13 +235,13 @@ class _AddTile extends StatelessWidget {
               : Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.add_a_photo_outlined, size: 20, color: AppColor.primaryDark),
+                    Icon(Icons.add_a_photo_outlined, size: 20, color: Tint.onPrimary(context)),
                     const SizedBox(height: 3),
                     Text('Add',
                         style: Theme.of(context)
                             .textTheme
                             .labelSmall
-                            ?.copyWith(color: AppColor.primaryDark, fontWeight: FontWeight.w600)),
+                            ?.copyWith(color: Tint.onPrimary(context), fontWeight: FontWeight.w600)),
                   ],
                 ),
         ),
@@ -276,15 +276,15 @@ class _Thumb extends StatelessWidget {
                 // A thumbnail decoded at full camera resolution is what makes a
                 // photo strip stutter; 176 px is twice the 88 px tile.
                 cacheWidth: 176,
-                errorBuilder: (c, e, s) => const Center(
-                  child: Icon(Icons.broken_image_outlined, size: 20, color: AppColor.muted),
+                errorBuilder: (c, e, s) => Center(
+                  child: Icon(Icons.broken_image_outlined, size: 20, color: Tint.muted(context)),
                 ),
               )
             : Center(
                 child: Icon(
                   f.existsSync() ? Icons.description_outlined : Icons.image_not_supported_outlined,
                   size: 20,
-                  color: AppColor.muted,
+                  color: Tint.muted(context),
                 ),
               ),
       ),

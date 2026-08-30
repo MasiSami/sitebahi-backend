@@ -433,7 +433,7 @@ class _DayEntryFormState extends State<DayEntryForm> {
                 child: Text(
                   '${Fmt.qty(_count)} ${_isLabour ? 'head' : _countUnit} × ${Fmt.money(_ratePaise)} '
                   '= ${Fmt.money(_computedPaise)}',
-                  style: th.textTheme.labelMedium?.copyWith(color: AppColor.primaryDark),
+                  style: th.textTheme.labelMedium?.copyWith(color: Tint.onPrimary(context)),
                 ),
               ),
             Gap.m,
@@ -667,7 +667,7 @@ class _Suggestions extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
               decoration: BoxDecoration(
-                color: on ? AppColor.primary : Theme.of(c).colorScheme.surfaceContainerHighest,
+                color: on ? AppColor.primaryDeep : Theme.of(c).colorScheme.surfaceContainerHighest,
                 borderRadius: R.rChip,
               ),
               child: Text(

@@ -33,11 +33,11 @@ const _statuses = <(String, String)>[
 String _priorityLabel(String p) => _priorities.where((e) => e.$1 == p).map((e) => e.$2).firstOrNull ?? p;
 String _statusLabel(String s) => _statuses.where((e) => e.$1 == s).map((e) => e.$2).firstOrNull ?? s;
 
-Color _priorityColor(String p) => switch (p) {
+Color _priorityColor(BuildContext context, String p) => switch (p) {
       'critical' => AppColor.danger,
       'high' => AppColor.warning,
       'medium' => AppColor.info,
-      _ => AppColor.muted,
+      _ => Tint.muted(context),
     };
 
 bool _isDone(String status) => status == 'resolved' || status == 'closed';
@@ -192,13 +192,13 @@ class _IssuesPageState extends State<IssuesPage> {
                           label: 'Critical',
                           value: '$critical',
                           valueSize: 16,
-                          valueColor: critical > 0 ? AppColor.danger : null,
+                          valueColor: critical > 0 ? Tint.onDanger(context) : null,
                         ),
                         StatTile(
                           label: 'Overdue',
                           value: '$overdue',
                           valueSize: 16,
-                          valueColor: overdue > 0 ? AppColor.warning : null,
+                          valueColor: overdue > 0 ? Tint.onWarning(context) : null,
                         ),
                         StatTile(label: 'Listed', value: '${_rows.length}', valueSize: 16),
                       ],
@@ -245,8 +245,8 @@ class _IssuesPageState extends State<IssuesPage> {
           FloatingActionButton.small(
             heroTag: 'add-task',
             tooltip: 'New task',
-            backgroundColor: AppColor.infoTint,
-            foregroundColor: AppColor.info,
+            backgroundColor: Tint.info(context),
+            foregroundColor: Tint.onInfo(context),
             elevation: 0,
             onPressed: () => _edit(kind: 'task'),
             child: const Icon(Icons.checklist_rounded),
@@ -273,7 +273,7 @@ class _IssueRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final th = Theme.of(context);
     final done = _isDone(entry.status);
-    final c = done ? AppColor.success : _priorityColor(entry.priority);
+    final c = done ? AppColor.success : _priorityColor(context, entry.priority);
 
     return SbCard(
       onTap: onTap,
@@ -293,7 +293,7 @@ class _IssueRow extends StatelessWidget {
                       ? Icons.checklist_rounded
                       : Icons.report_problem_outlined,
               size: 18,
-              color: c,
+              color: Tint.inkOf(context, c),
             ),
           ),
           Gap.m,
@@ -305,7 +305,7 @@ class _IssueRow extends StatelessWidget {
                   entry.title,
                   style: th.textTheme.titleSmall?.copyWith(
                     decoration: done ? TextDecoration.lineThrough : null,
-                    color: done ? AppColor.muted : null,
+                    color: done ? Tint.muted(context) : null,
                   ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -321,11 +321,11 @@ class _IssueRow extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     _Tag(_priorityLabel(entry.priority), c),
-                    _Tag(_statusLabel(entry.status), done ? AppColor.success : AppColor.muted),
+                    _Tag(_statusLabel(entry.status), done ? AppColor.success : Tint.muted(context)),
                     if (entry.dueDate != null)
                       _Tag(
                         entry.overdue ? 'overdue ${Fmt.dateNum(entry.dueDate)}' : 'due ${Fmt.dateNum(entry.dueDate)}',
-                        entry.overdue ? AppColor.danger : AppColor.muted,
+                        entry.overdue ? AppColor.danger : Tint.muted(context),
                       ),
                     if ((entry.assignee ?? '').trim().isNotEmpty) _Tag(entry.assignee!.trim(), AppColor.info),
                   ],
@@ -348,7 +348,8 @@ class _Tag extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: R.rChip),
-        child: Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color)),
+        child: Text(text,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Tint.inkOf(context, color))),
       );
 }
 

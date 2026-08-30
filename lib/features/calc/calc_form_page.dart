@@ -293,17 +293,17 @@ class _ResultCard extends StatelessWidget {
 
     if (result.error != null && result.error!.isNotEmpty) {
       return SbCard(
-        color: AppColor.warningTint,
+        color: Tint.warning(context),
         borderColor: AppColor.warning.withValues(alpha: .4),
         padding: const EdgeInsets.all(14),
         child: Row(
           children: [
-            const Icon(Icons.info_outline_rounded, size: 19, color: Color(0xFF92400E)),
+            Icon(Icons.info_outline_rounded, size: 19, color: Tint.onWarning(context)),
             Gap.m,
             Expanded(
               child: Text(
                 result.error!,
-                style: th.textTheme.bodyMedium?.copyWith(color: const Color(0xFF92400E)),
+                style: th.textTheme.bodyMedium?.copyWith(color: Tint.onWarning(context)),
               ),
             ),
           ],
@@ -315,7 +315,7 @@ class _ResultCard extends StatelessWidget {
         padding: const EdgeInsets.all(18),
         child: Row(
           children: [
-            const Icon(Icons.edit_outlined, size: 19, color: AppColor.faint),
+            Icon(Icons.edit_outlined, size: 19, color: Tint.faint(context)),
             Gap.m,
             Expanded(child: Text('Fill the values above to see the answer.', style: th.textTheme.bodyMedium)),
           ],
@@ -327,19 +327,19 @@ class _ResultCard extends StatelessWidget {
     final rest = result.rows.where((r) => r != head).toList();
 
     return SbCard(
-      color: AppColor.primaryTint,
+      color: Tint.primary(context),
       borderColor: AppColor.primary.withValues(alpha: .3),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(head.label.toUpperCase(),
-              style: th.textTheme.labelSmall?.copyWith(letterSpacing: 1.1, color: AppColor.primaryDark)),
+              style: th.textTheme.labelSmall?.copyWith(letterSpacing: 1.1, color: Tint.onPrimary(context))),
           const SizedBox(height: 3),
           Text(
             head.value,
             style: th.textTheme.headlineSmall?.copyWith(
-              color: AppColor.primaryDark,
+              color: Tint.onPrimary(context),
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),

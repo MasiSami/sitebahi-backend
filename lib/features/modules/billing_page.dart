@@ -28,12 +28,12 @@ String _statusLabel(String s) => switch (s) {
       _ => s,
     };
 
-Color _statusColor(String s) => switch (s) {
-      'draft' => AppColor.muted,
+Color _statusColor(BuildContext context, String s) => switch (s) {
+      'draft' => Tint.muted(context),
       'submitted' => AppColor.info,
       'approved' => AppColor.warning,
       'paid' => AppColor.success,
-      _ => AppColor.muted,
+      _ => Tint.muted(context),
     };
 
 class BillingPage extends StatefulWidget {
@@ -212,12 +212,12 @@ class _BillingPageState extends State<BillingPage> {
             MoneyRow(label: 'Add tax', paise: b.taxPaise, note: '${Fmt.qty(b.taxPercent)}%'),
           const Divider(height: 20),
           MoneyRow(label: 'Net payable', paise: b.netPaise, bold: true),
-          MoneyRow(label: 'Received', paise: b.receivedPaise, color: AppColor.success),
+          MoneyRow(label: 'Received', paise: b.receivedPaise, color: Tint.onSuccess(context)),
           MoneyRow(
             label: 'Outstanding',
             paise: b.outstandingPaise,
             bold: true,
-            color: b.outstandingPaise > 0 ? AppColor.warning : AppColor.success,
+            color: b.outstandingPaise > 0 ? Tint.onWarning(context) : Tint.onSuccess(context),
           ),
           if ((b.notes ?? '').trim().isNotEmpty) ...[
             Gap.m,
@@ -273,13 +273,13 @@ class _BillingPageState extends State<BillingPage> {
                           label: 'Received',
                           value: Fmt.moneyShort(_summary.received),
                           valueSize: 16,
-                          valueColor: AppColor.success,
+                          valueColor: Tint.onSuccess(context),
                         ),
                         StatTile(
                           label: 'Outstanding',
                           value: Fmt.moneyShort(_summary.outstanding),
                           valueSize: 16,
-                          valueColor: _summary.outstanding > 0 ? AppColor.warning : AppColor.success,
+                          valueColor: _summary.outstanding > 0 ? Tint.onWarning(context) : Tint.onSuccess(context),
                         ),
                       ],
                     ),
@@ -326,7 +326,8 @@ class _BillRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
-    final c = _statusColor(bill.status);
+    final c = _statusColor(context, bill.status);
+    final ink = Tint.inkOf(context, c);
 
     return SbCard(
       onTap: onTap,
@@ -344,7 +345,7 @@ class _BillRow extends StatelessWidget {
                 Text('BILL', style: th.textTheme.labelSmall?.copyWith(fontSize: 8, letterSpacing: 1)),
                 Text(
                   bill.number.replaceAll(RegExp(r'[^0-9]'), ''),
-                  style: th.textTheme.titleMedium?.copyWith(color: c, height: 1),
+                  style: th.textTheme.titleMedium?.copyWith(color: ink, height: 1),
                 ),
               ],
             ),
@@ -361,7 +362,7 @@ class _BillRow extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                       decoration: BoxDecoration(color: c.withValues(alpha: .12), borderRadius: R.rChip),
-                      child: Text(_statusLabel(bill.status), style: th.textTheme.labelSmall?.copyWith(color: c)),
+                      child: Text(_statusLabel(bill.status), style: th.textTheme.labelSmall?.copyWith(color: ink)),
                     ),
                   ],
                 ),
@@ -389,7 +390,7 @@ class _BillRow extends StatelessWidget {
               Text(
                 bill.outstandingPaise > 0 ? '${Fmt.moneyShort(bill.outstandingPaise, symbol: false)} due' : 'settled',
                 style: th.textTheme.labelSmall?.copyWith(
-                  color: bill.outstandingPaise > 0 ? AppColor.warning : AppColor.success,
+                  color: bill.outstandingPaise > 0 ? Tint.onWarning(context) : Tint.onSuccess(context),
                 ),
               ),
             ],
@@ -696,7 +697,7 @@ class _BillFormState extends State<_BillForm> {
         SbField(controller: _notes, label: 'Notes (optional)', maxLines: 2, icon: Icons.notes_rounded),
         Gap.m,
         SbCard(
-          color: AppColor.primaryTint,
+          color: Tint.primary(context),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Column(
             children: [

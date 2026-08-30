@@ -258,10 +258,10 @@ class _ModuleTile extends StatelessWidget {
             height: 42,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: locked ? th.colorScheme.surfaceContainerHighest : AppColor.primaryTint,
+              color: locked ? th.colorScheme.surfaceContainerHighest : Tint.primary(context),
               borderRadius: R.rInput,
             ),
-            child: Icon(def.icon, size: 20, color: locked ? AppColor.muted : AppColor.primaryDark),
+            child: Icon(def.icon, size: 20, color: locked ? Tint.muted(context) : Tint.onPrimary(context)),
           ),
           Gap.m,
           Expanded(
@@ -273,7 +273,7 @@ class _ModuleTile extends StatelessWidget {
                     Flexible(child: Text(def.title, style: th.textTheme.titleSmall)),
                     if (locked) ...[
                       const SizedBox(width: 6),
-                      const Icon(Icons.lock_rounded, size: 12, color: AppColor.muted),
+                      Icon(Icons.lock_rounded, size: 12, color: Tint.muted(context)),
                     ],
                   ],
                 ),
@@ -287,7 +287,7 @@ class _ModuleTile extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, size: 18, color: AppColor.faint),
+          Icon(Icons.chevron_right_rounded, size: 18, color: Tint.faint(context)),
         ],
       ),
     );

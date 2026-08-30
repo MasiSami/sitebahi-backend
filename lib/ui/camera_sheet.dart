@@ -234,6 +234,7 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver {
           if (shot == null && _cameras.length > 1)
             IconButton(
               tooltip: 'Another camera',
+              style: Tint.iconAction(context),
               onPressed: _busy ? null : _switch,
               icon: const Icon(Icons.cameraswitch_outlined),
             ),
@@ -296,7 +297,7 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver {
               icon: const Icon(Icons.camera_alt_rounded, size: 20),
               label: Text(_shooting ? 'Taking…' : 'Take photo'),
               style: FilledButton.styleFrom(
-                backgroundColor: AppColor.primary,
+                backgroundColor: AppColor.primaryDeep,
                 minimumSize: const Size.fromHeight(48),
               ),
             ),
@@ -327,7 +328,7 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver {
               icon: const Icon(Icons.check_rounded, size: 20),
               label: const Text('Use this photo'),
               style: FilledButton.styleFrom(
-                backgroundColor: AppColor.primary,
+                backgroundColor: AppColor.primaryDeep,
                 minimumSize: const Size.fromHeight(48),
               ),
             ),

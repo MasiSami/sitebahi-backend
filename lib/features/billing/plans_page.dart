@@ -281,7 +281,7 @@ class _StatusCard extends StatelessWidget {
 
     return SbCard(
       padding: const EdgeInsets.fromLTRB(16, 15, 16, 15),
-      color: pro ? AppColor.primaryTint : null,
+      color: pro ? Tint.primary(context) : null,
       borderColor: pro ? AppColor.primary.withValues(alpha: .3) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -289,11 +289,11 @@ class _StatusCard extends StatelessWidget {
           Row(
             children: [
               Icon(pro ? Icons.workspace_premium_rounded : Icons.lock_open_rounded,
-                  size: 20, color: pro ? AppColor.primaryDark : AppColor.faint),
+                  size: 20, color: pro ? Tint.onPrimary(context) : Tint.faint(context)),
               Gap.s,
               Text(pro ? 'Pro is active' : 'You are on Free',
                   style: th.textTheme.titleMedium?.copyWith(
-                    color: pro ? AppColor.primaryDark : th.colorScheme.onSurface,
+                    color: pro ? Tint.onPrimary(context) : th.colorScheme.onSurface,
                   )),
               if (pro && sub?.source == 'trial') ...[Gap.s, const TagChip('TRIAL')],
             ],
@@ -305,7 +305,7 @@ class _StatusCard extends StatelessWidget {
                   ? 'Ends today.'
                   : 'Ends ${Fmt.date(sub?.expiresAt)} — $days day${days == 1 ? '' : 's'} left.',
               style: th.textTheme.bodyMedium?.copyWith(
-                color: expiring ? AppColor.danger : null,
+                color: expiring ? Tint.onDanger(context) : null,
                 fontWeight: expiring ? FontWeight.w600 : null,
               ),
             )
@@ -316,7 +316,7 @@ class _StatusCard extends StatelessWidget {
               style: th.textTheme.bodyMedium,
             ),
           if (pro && sub?.status == 'expired')
-            Text('Renew to continue.', style: th.textTheme.bodySmall?.copyWith(color: AppColor.danger)),
+            Text('Renew to continue.', style: th.textTheme.bodySmall?.copyWith(color: Tint.onDanger(context))),
         ],
       ),
     );
@@ -375,13 +375,13 @@ class _CouponField extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6),
             child: Row(
               children: [
-                const Icon(Icons.check_circle_rounded, size: 15, color: AppColor.success),
+                Icon(Icons.check_circle_rounded, size: 15, color: Tint.onSuccess(context)),
                 Gap.s,
                 Expanded(
                   child: Text(
                     '${applied!.code} applied — ${applied!.percent}% off'
                     '${applied!.label == null ? '' : ' (${applied!.label})'}',
-                    style: th.textTheme.bodySmall?.copyWith(color: AppColor.success),
+                    style: th.textTheme.bodySmall?.copyWith(color: Tint.onSuccess(context)),
                   ),
                 ),
               ],
@@ -392,9 +392,9 @@ class _CouponField extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6),
             child: Row(
               children: [
-                const Icon(Icons.error_outline_rounded, size: 15, color: AppColor.danger),
+                Icon(Icons.error_outline_rounded, size: 15, color: Tint.onDanger(context)),
                 Gap.s,
-                Expanded(child: Text(error!, style: th.textTheme.bodySmall?.copyWith(color: AppColor.danger))),
+                Expanded(child: Text(error!, style: th.textTheme.bodySmall?.copyWith(color: Tint.onDanger(context)))),
               ],
             ),
           ),
@@ -425,7 +425,7 @@ class _QuoteCard extends StatelessWidget {
             MoneyRow(
               label: 'Coupon ${quote.coupon!.code} (−${quote.coupon!.percent}%)',
               paise: -quote.discountPaise,
-              color: AppColor.success,
+              color: Tint.onSuccess(context),
             ),
           const Divider(height: 18),
           MoneyRow(label: 'To pay', paise: quote.payablePaise, bold: true),
@@ -434,7 +434,7 @@ class _QuoteCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: Text(
                 'Nothing to pay — no payment app will open.',
-                style: th.textTheme.labelSmall?.copyWith(color: AppColor.success),
+                style: th.textTheme.labelSmall?.copyWith(color: Tint.onSuccess(context)),
               ),
             ),
         ],
@@ -467,7 +467,7 @@ class _PayBar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(quote.isFree ? 'Free with coupon' : Fmt.money(quote.payablePaise),
-                        style: th.textTheme.titleLarge?.copyWith(color: AppColor.primaryDark)),
+                        style: th.textTheme.titleLarge?.copyWith(color: Tint.onPrimary(context))),
                     Text(
                       '${quote.months} month${quote.months == 1 ? '' : 's'} of Pro'
                       '${quote.discountPaise > 0 ? ' • saved ${Fmt.money(quote.discountPaise)}' : ''}',
@@ -526,7 +526,7 @@ class _Compare extends StatelessWidget {
                 Expanded(
                   flex: 3,
                   child: Text('Pro',
-                      style: th.textTheme.labelMedium?.copyWith(color: AppColor.primaryDark),
+                      style: th.textTheme.labelMedium?.copyWith(color: Tint.onPrimary(context)),
                       textAlign: TextAlign.center),
                 ),
               ],
@@ -549,7 +549,7 @@ class _Compare extends StatelessWidget {
                       r.$3,
                       textAlign: TextAlign.center,
                       style: th.textTheme.bodySmall?.copyWith(
-                        color: AppColor.primaryDark,
+                        color: Tint.onPrimary(context),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -575,7 +575,7 @@ class _PaymentRow extends StatelessWidget {
       'success' => (AppColor.success, 'Paid'),
       'failed' => (AppColor.danger, 'Failed'),
       'pending_verification' => (AppColor.warning, 'Awaiting confirmation'),
-      _ => (AppColor.faint, 'Started'),
+      _ => (Tint.faint(context), 'Started'),
     };
 
     return Padding(
@@ -597,7 +597,7 @@ class _PaymentRow extends StatelessWidget {
                     style: th.textTheme.labelSmall,
                   ),
                   if (p.failureReason != null)
-                    Text(p.failureReason!, style: th.textTheme.labelSmall?.copyWith(color: AppColor.danger)),
+                    Text(p.failureReason!, style: th.textTheme.labelSmall?.copyWith(color: Tint.onDanger(context))),
                 ],
               ),
             ),
@@ -606,7 +606,7 @@ class _PaymentRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(Fmt.money(p.payablePaise), style: th.textTheme.titleSmall),
-                Text(label, style: th.textTheme.labelSmall?.copyWith(color: color)),
+                Text(label, style: th.textTheme.labelSmall?.copyWith(color: Tint.inkOf(context, color))),
               ],
             ),
           ],

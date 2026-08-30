@@ -379,15 +379,16 @@ class _DayPageState extends State<DayPage> {
                         padding: const EdgeInsets.only(bottom: 12),
                         child: Container(
                           padding: const EdgeInsets.all(11),
-                          decoration: BoxDecoration(color: AppColor.warningTint, borderRadius: R.rInput),
+                          decoration:
+                              BoxDecoration(color: Tint.warning(context), borderRadius: R.rInput),
                           child: Row(
                             children: [
-                              const Icon(Icons.lock_rounded, size: 16, color: Color(0xFF92400E)),
+                              Icon(Icons.lock_rounded, size: 16, color: Tint.onWarning(context)),
                               Gap.s,
-                              const Expanded(
+                              Expanded(
                                 child: Text(
                                   'This day is locked so the figures cannot change by accident.',
-                                  style: TextStyle(fontSize: 12.5, color: Color(0xFF92400E)),
+                                  style: TextStyle(fontSize: 12.5, color: Tint.onWarning(context)),
                                 ),
                               ),
                               TextButton(onPressed: _toggleLock, child: const Text('Unlock')),
@@ -465,7 +466,7 @@ class _DaySummary extends StatelessWidget {
     final net = day.netPaise;
     return SbCard(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      color: AppColor.primaryTint,
+      color: Tint.primary(context),
       borderColor: AppColor.primary.withValues(alpha: .22),
       child: LayoutBuilder(
         builder: (c, box) {
@@ -475,12 +476,12 @@ class _DaySummary extends StatelessWidget {
             StatTile(
               label: 'Received',
               value: Fmt.moneyShort(day.receivedPaise),
-              valueColor: day.receivedPaise > 0 ? AppColor.success : null,
+              valueColor: day.receivedPaise > 0 ? Tint.onSuccess(context) : null,
             ),
             StatTile(
               label: net < 0 ? 'Net out' : 'Net in',
               value: Fmt.moneyShort(net.abs()),
-              valueColor: net < 0 ? AppColor.danger : AppColor.success,
+              valueColor: net < 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
             ),
           ];
           if (box.maxWidth < 400) {
@@ -535,7 +536,7 @@ class _KindSection extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(iconFor(kind), size: 17, color: income ? AppColor.success : AppColor.primaryDark),
+                Icon(iconFor(kind), size: 17, color: income ? Tint.onSuccess(context) : Tint.onPrimary(context)),
                 Gap.s,
                 Expanded(
                   child: Column(
@@ -556,7 +557,7 @@ class _KindSection extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: income ? AppColor.success : th.colorScheme.onSurface,
+                    color: income ? Tint.onSuccess(context) : th.colorScheme.onSurface,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -633,7 +634,7 @@ class _EntryRow extends StatelessWidget {
                 ),
                 if (e.kind != EntryKind.received && e.outstandingPaise > 0)
                   Text('${Fmt.moneyShort(e.outstandingPaise)} pending',
-                      style: th.textTheme.labelSmall?.copyWith(color: AppColor.warning)),
+                      style: th.textTheme.labelSmall?.copyWith(color: Tint.onWarning(context))),
               ],
             ),
           ],

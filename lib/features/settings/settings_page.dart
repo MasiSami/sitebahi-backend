@@ -129,6 +129,9 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
+    // [tone] arrives as a semantic colour and is used as ink twice over — a 19px
+    // glyph and the row title — so it has to be resolved, not used raw.
+    final ink = tone == null ? null : Tint.inkOf(context, tone!);
     return InkWell(
       onTap: onTap,
       borderRadius: R.rInput,
@@ -136,13 +139,13 @@ class _Row extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         child: Row(
           children: [
-            Icon(icon, size: 19, color: tone ?? AppColor.primaryDark),
+            Icon(icon, size: 19, color: ink ?? Tint.onPrimary(context)),
             Gap.m,
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: th.textTheme.titleSmall?.copyWith(color: tone)),
+                  Text(title, style: th.textTheme.titleSmall?.copyWith(color: ink)),
                   if (subtitle != null) Text(subtitle!, style: th.textTheme.labelSmall),
                 ],
               ),
@@ -154,14 +157,14 @@ class _Row extends StatelessWidget {
                   value!,
                   textAlign: TextAlign.right,
                   overflow: TextOverflow.ellipsis,
-                  style: th.textTheme.bodyMedium?.copyWith(color: AppColor.muted),
+                  style: th.textTheme.bodyMedium?.copyWith(color: Tint.muted(context)),
                 ),
               ),
             if (trailing != null) trailing!,
             if (onTap != null && trailing == null)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(left: 4),
-                child: Icon(Icons.chevron_right_rounded, size: 20, color: AppColor.faint),
+                child: Icon(Icons.chevron_right_rounded, size: 20, color: Tint.faint(context)),
               ),
           ],
         ),
@@ -237,7 +240,7 @@ class _Appearance extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.brightness_6_outlined, size: 19, color: AppColor.primaryDark),
+                  Icon(Icons.brightness_6_outlined, size: 19, color: Tint.onPrimary(context)),
                   Gap.m,
                   Text('Theme', style: Theme.of(context).textTheme.titleSmall),
                 ],

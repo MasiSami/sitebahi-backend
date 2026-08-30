@@ -136,7 +136,7 @@ class _Para extends StatelessWidget {
         children: [
           Text(title, style: th.textTheme.titleMedium),
           const SizedBox(height: 5),
-          Text(body, style: th.textTheme.bodyMedium?.copyWith(color: AppColor.body, height: 1.45)),
+          Text(body, style: th.textTheme.bodyMedium?.copyWith(color: Tint.body(context), height: 1.45)),
         ],
       ),
     );
@@ -156,14 +156,14 @@ class _Note extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: AppColor.primaryTint.withValues(alpha: .5),
+        color: Tint.primary(context).withValues(alpha: .5),
         borderRadius: R.rInput,
         border: Border.all(color: AppColor.primary.withValues(alpha: .18)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 18, color: AppColor.primaryDark),
+          Icon(icon, size: 18, color: Tint.onPrimary(context)),
           Gap.m,
           Expanded(
             child: Column(
@@ -171,7 +171,7 @@ class _Note extends StatelessWidget {
               children: [
                 Text(title, style: th.textTheme.titleSmall),
                 const SizedBox(height: 3),
-                Text(body, style: th.textTheme.labelMedium?.copyWith(color: AppColor.body, height: 1.4)),
+                Text(body, style: th.textTheme.labelMedium?.copyWith(color: Tint.body(context), height: 1.4)),
               ],
             ),
           ),

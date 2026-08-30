@@ -123,13 +123,13 @@ class _SectionsPageState extends State<SectionsPage> {
                           Text(
                             'Not a self-describing designation. Search the tables above, '
                             'or use the Beam calculator with the measured dimensions.',
-                            style: th.textTheme.bodySmall?.copyWith(color: AppColor.muted),
+                            style: th.textTheme.bodySmall?.copyWith(color: Tint.muted(context)),
                           )
                         else ...[
                           _Line('Mass per metre', '${q(typed.kgPerM, 3)} kg/m', strong: true),
                           _Line('Mass per foot', '${q(typed.lbPerFt, 3)} lb/ft'),
                           const SizedBox(height: 4),
-                          Text(typed.basis, style: th.textTheme.bodySmall?.copyWith(color: AppColor.muted)),
+                          Text(typed.basis, style: th.textTheme.bodySmall?.copyWith(color: Tint.muted(context))),
                         ],
                       ],
                     ],
@@ -178,7 +178,7 @@ class _SectionsPageState extends State<SectionsPage> {
                   'allowed a mass tolerance of about ±2.5% (IS 1852, EN 10034), so a '
                   'weighbridge figure will differ. Confirm against the mill certificate '
                   'before placing an order.',
-                  style: th.textTheme.bodySmall?.copyWith(color: AppColor.muted),
+                  style: th.textTheme.bodySmall?.copyWith(color: Tint.muted(context)),
                 ),
               ],
             ),
@@ -232,8 +232,8 @@ class _SectionRow extends StatelessWidget {
             ),
             Gap.s,
             Text('${q(s.kgPerM, 2)} kg/m',
-                style: th.textTheme.titleSmall?.copyWith(color: AppColor.primaryDark)),
-            const Icon(Icons.chevron_right_rounded, size: 18, color: AppColor.faint),
+                style: th.textTheme.titleSmall?.copyWith(color: Tint.onPrimary(context))),
+            Icon(Icons.chevron_right_rounded, size: 18, color: Tint.faint(context)),
           ],
         ),
       ),
@@ -294,7 +294,7 @@ class _SectionSheetState extends State<_SectionSheet> {
 
         // ---- the table row itself ----
         SbCard(
-          color: AppColor.primaryTint,
+          color: Tint.primary(context),
           child: AutoGrid(
             minTileWidth: 92,
             spacing: 10,
@@ -379,7 +379,7 @@ class _SectionSheetState extends State<_SectionSheet> {
         Text(
           'The calculator works from the dimensions above and adds the root fillets, '
           'so its answer sits a little either side of the table mass.',
-          style: th.textTheme.bodySmall?.copyWith(color: AppColor.muted),
+          style: th.textTheme.bodySmall?.copyWith(color: Tint.muted(context)),
         ),
       ],
     );
@@ -414,7 +414,7 @@ class _Line extends StatelessWidget {
               children: [
                 Text(label, style: th.textTheme.bodyMedium),
                 if (note != null)
-                  Text(note!, style: th.textTheme.bodySmall?.copyWith(color: AppColor.muted)),
+                  Text(note!, style: th.textTheme.bodySmall?.copyWith(color: Tint.muted(context))),
               ],
             ),
           ),
@@ -422,7 +422,7 @@ class _Line extends StatelessWidget {
           Text(
             value,
             style: strong
-                ? th.textTheme.titleMedium?.copyWith(color: AppColor.primaryDark)
+                ? th.textTheme.titleMedium?.copyWith(color: Tint.onPrimary(context))
                 : th.textTheme.titleSmall,
           ),
         ],

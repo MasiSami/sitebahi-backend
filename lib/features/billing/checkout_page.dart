@@ -435,7 +435,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         _Note(
           text: 'Paying to ${setup.vpa}. Money reaches the account directly — '
               'SITEBAHI never holds it.',
-          tone: AppColor.muted,
+          tone: Tint.muted(context),
           icon: Icons.info_outline_rounded,
         ),
       ],
@@ -547,7 +547,7 @@ class _AmountCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final th = Theme.of(context);
     return SbCard(
-      color: AppColor.primaryTint,
+      color: Tint.primary(context),
       borderColor: AppColor.primary.withValues(alpha: .3),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Row(
@@ -557,9 +557,9 @@ class _AmountCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('AMOUNT TO PAY',
-                    style: th.textTheme.labelSmall?.copyWith(letterSpacing: 1.1, color: AppColor.primaryDark)),
+                    style: th.textTheme.labelSmall?.copyWith(letterSpacing: 1.1, color: Tint.onPrimary(context))),
                 Text(Fmt.money(quote.payablePaise),
-                    style: th.textTheme.headlineSmall?.copyWith(color: AppColor.primaryDark)),
+                    style: th.textTheme.headlineSmall?.copyWith(color: Tint.onPrimary(context))),
                 Text(
                   '${AppConfig.appName} Pro • ${quote.months} month${quote.months == 1 ? '' : 's'}'
                   '${quote.coupon == null ? '' : ' • ${quote.coupon!.code} −${quote.coupon!.percent}%'}',
@@ -568,7 +568,7 @@ class _AmountCard extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(Icons.workspace_premium_rounded, size: 34, color: AppColor.primary),
+          Icon(Icons.workspace_premium_rounded, size: 34, color: Tint.onPrimary(context)),
         ],
       ),
     );
@@ -581,7 +581,7 @@ class _NotSetUp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SbCard(
-        color: AppColor.warningTint,
+        color: Tint.warning(context),
         borderColor: AppColor.warning.withValues(alpha: .4),
         padding: const EdgeInsets.all(15),
         child: Column(
@@ -589,10 +589,10 @@ class _NotSetUp extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(Icons.settings_suggest_outlined, size: 19, color: Color(0xFF92400E)),
+                Icon(Icons.settings_suggest_outlined, size: 19, color: Tint.onWarning(context)),
                 Gap.s,
                 Text('Payments are not set up yet',
-                    style: th.textTheme.titleSmall?.copyWith(color: const Color(0xFF92400E))),
+                    style: th.textTheme.titleSmall?.copyWith(color: Tint.onWarning(context))),
               ],
             ),
             const SizedBox(height: 6),
@@ -616,12 +616,17 @@ class _Note extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
+    // [tone] is passed as a semantic colour, and every one of these notes is
+    // 11px text with no wash behind it — AppColor.info on the dark scaffold is
+    // 3.62:1. inkOf turns a fill into the ink for that fill and leaves an
+    // already-resolved colour alone, which is what the muted note passes.
+    final ink = Tint.inkOf(context, tone);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 15, color: tone),
+        Icon(icon, size: 15, color: ink),
         Gap.s,
-        Expanded(child: Text(text, style: th.textTheme.labelSmall?.copyWith(color: tone, height: 1.45))),
+        Expanded(child: Text(text, style: th.textTheme.labelSmall?.copyWith(color: ink, height: 1.45))),
       ],
     );
   }
@@ -640,7 +645,7 @@ class _OrDivider extends StatelessWidget {
         const Expanded(child: Divider(height: 1)),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Text('or', style: th.textTheme.labelSmall?.copyWith(color: AppColor.muted)),
+          child: Text('or', style: th.textTheme.labelSmall?.copyWith(color: Tint.muted(context))),
         ),
         const Expanded(child: Divider(height: 1)),
       ],

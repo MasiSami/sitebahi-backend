@@ -174,7 +174,11 @@ class _SpendTrendChartState extends State<SpendTrendChart> with SingleTickerProv
                         ? 'Last ${widget.days} days • ${Fmt.moneyShort(total)} in total'
                         : '${Fmt.moneyShort(sel.paise)} that day • ${Fmt.moneyShort(sel.runningPaise)} by then',
                     style: th.textTheme.bodySmall,
-                    maxLines: 1,
+                    // The two keys to the right leave this about 30 px short of
+                    // its natural width on a phone, so a single line clipped the
+                    // total to "₹3.13 L in tot…". The heading Row is top-aligned,
+                    // so a second line grows downward and disturbs nothing.
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
@@ -628,7 +632,11 @@ class RingLegend extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(m.label, style: th.textTheme.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      // Two lines, not one: the reading beside it is wide enough
+                      // that a label as ordinary as "Payment received" ellipsised
+                      // to "Payment rece…" on a phone. Wrapping costs a row of
+                      // height; a clipped word costs the meaning.
+                      Text(m.label, style: th.textTheme.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                       if (m.detail.isNotEmpty)
                         Text(m.detail, style: th.textTheme.labelSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
                     ],
@@ -637,7 +645,10 @@ class RingLegend extends StatelessWidget {
                 Gap.s,
                 Text(
                   m.reading,
-                  style: th.textTheme.titleSmall?.copyWith(color: m.hasData ? m.color : AppColor.faint),
+                  // The swatch above keeps the ring's own colour; the reading is
+                  // 14px text and takes the readable counterpart of it.
+                  style: th.textTheme.titleSmall
+                      ?.copyWith(color: m.hasData ? Tint.inkOf(context, m.color) : Tint.faint(context)),
                 ),
               ],
             ),

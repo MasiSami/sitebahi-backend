@@ -119,7 +119,7 @@ class _Snapshot extends StatelessWidget {
                 label: profit < 0 ? 'Loss' : 'Profit',
                 value: Fmt.moneyShort(profit.abs()),
                 valueSize: 16,
-                valueColor: profit < 0 ? AppColor.danger : AppColor.success,
+                valueColor: profit < 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
               ),
               StatTile(
                 label: 'Progress',

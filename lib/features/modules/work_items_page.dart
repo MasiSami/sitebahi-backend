@@ -149,7 +149,7 @@ class _WorkItemsPageState extends State<WorkItemsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SbCard(
-                    color: AppColor.primaryTint,
+                    color: Tint.primary(context),
                     borderColor: AppColor.primary.withValues(alpha: .25),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -161,7 +161,7 @@ class _WorkItemsPageState extends State<WorkItemsPage> {
                             ),
                             Text(
                               Fmt.pct(_progress.percent),
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: AppColor.primaryDark),
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Tint.onPrimary(context)),
                             ),
                           ],
                         ),
@@ -245,7 +245,7 @@ class _WorkRow extends StatelessWidget {
               Gap.s,
               Text(
                 Fmt.pct(pct),
-                style: th.textTheme.titleSmall?.copyWith(color: done ? AppColor.success : AppColor.primaryDark),
+                style: th.textTheme.titleSmall?.copyWith(color: done ? Tint.onSuccess(context) : Tint.onPrimary(context)),
               ),
               IconButton(
                 tooltip: 'Update quantity done',
@@ -409,7 +409,7 @@ class _WorkItemFormState extends State<_WorkItemForm> {
             Gap.m,
             SbCard(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              color: AppColor.primaryTint,
+              color: Tint.primary(context),
               child: MoneyRow(label: 'Value of this item', paise: value, bold: true),
             ),
           ],
@@ -485,7 +485,7 @@ class _DoneFormState extends State<_DoneForm> {
           Text(
             'That is more than the planned quantity. Progress caps at 100%, '
             'so record extra work as its own item.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColor.warning),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Tint.onWarning(context)),
           ),
         ],
         Gap.m,

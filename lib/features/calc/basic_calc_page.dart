@@ -292,10 +292,15 @@ class _BasicCalcPageState extends State<BasicCalcPage> {
             onPressed: () => setState(() => _degrees = !_degrees),
             icon: Text(
               _degrees ? 'DEG' : 'RAD',
-              style: th.textTheme.labelMedium?.copyWith(color: AppColor.primaryDark, fontWeight: FontWeight.w700),
+              style: th.textTheme.labelMedium?.copyWith(color: Tint.onPrimary(context), fontWeight: FontWeight.w700),
             ),
           ),
-          IconButton(tooltip: 'Copy answer', onPressed: preview == null ? null : _copy, icon: const Icon(Icons.copy_rounded)),
+          IconButton(
+            tooltip: 'Copy answer',
+            style: Tint.iconAction(context),
+            onPressed: preview == null ? null : _copy,
+            icon: const Icon(Icons.copy_rounded),
+          ),
         ],
       ),
       body: CallbackShortcuts(
@@ -346,12 +351,12 @@ class _BasicCalcPageState extends State<BasicCalcPage> {
                     ),
                     const SizedBox(height: 2),
                     if (_error != null)
-                      Text(_error!, style: th.textTheme.bodySmall?.copyWith(color: AppColor.danger))
+                      Text(_error!, style: th.textTheme.bodySmall?.copyWith(color: Tint.onDanger(context)))
                     else
                       Text(
                         preview == null ? (_c.text.trim().isEmpty ? ' ' : '…') : '= ${_displayOf(preview)}',
                         style: th.textTheme.titleMedium?.copyWith(
-                          color: AppColor.primaryDark,
+                          color: Tint.onPrimary(context),
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
@@ -579,12 +584,11 @@ class _KeyButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
-    final dark = th.brightness == Brightness.dark;
     final (bg, fg) = switch (k.tone) {
-      _Tone.equals => (AppColor.primary, Colors.white),
-      _Tone.op => (dark ? const Color(0xFF3A2412) : AppColor.primaryTint, AppColor.primaryDark),
+      _Tone.equals => (AppColor.primaryDeep, Colors.white),
+      _Tone.op => (Tint.primary(context), Tint.onPrimary(context)),
       _Tone.fn => (th.colorScheme.surfaceContainerHighest, th.colorScheme.onSurfaceVariant),
-      _Tone.warn => (dark ? const Color(0xFF3B1A1A) : AppColor.dangerTint, AppColor.danger),
+      _Tone.warn => (Tint.danger(context), Tint.onDanger(context)),
       _Tone.plain => (th.colorScheme.surface, th.colorScheme.onSurface),
     };
 

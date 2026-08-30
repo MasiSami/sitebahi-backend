@@ -178,7 +178,7 @@ class _BottomItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColor.primaryDark : AppColor.faint;
+    final color = selected ? Tint.onPrimary(context) : Tint.faint(context);
     return InkWell(
       onTap: onTap,
       child: Column(
@@ -276,7 +276,7 @@ class _RailItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColor.primaryDark : AppColor.muted;
+    final color = selected ? Tint.onPrimary(context) : Tint.muted(context);
     final child = expanded
         ? Row(
             children: [
@@ -298,7 +298,7 @@ class _RailItem extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: expanded ? 10 : 8, vertical: 3),
       child: Material(
-        color: selected ? AppColor.primaryTint : Colors.transparent,
+        color: selected ? Tint.primary(context) : Colors.transparent,
         borderRadius: R.rInput,
         child: InkWell(
           onTap: onTap,
@@ -340,9 +340,9 @@ class _RailAction extends StatelessWidget {
           child: expanded
               ? Row(
                   children: [
-                    Icon(icon, size: 19, color: AppColor.muted),
+                    Icon(icon, size: 19, color: Tint.muted(context)),
                     Gap.m,
-                    Expanded(child: Text(label, style: const TextStyle(fontSize: 13, color: AppColor.muted))),
+                    Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: Tint.muted(context)))),
                     if (dot) _Badge(badge),
                   ],
                 )
@@ -350,7 +350,7 @@ class _RailAction extends StatelessWidget {
                   clipBehavior: Clip.none,
                   alignment: Alignment.center,
                   children: [
-                    Icon(icon, size: 20, color: AppColor.muted),
+                    Icon(icon, size: 20, color: Tint.muted(context)),
                     if (dot) Positioned(right: -6, top: -6, child: _Badge(badge)),
                   ],
                 ),
@@ -367,7 +367,7 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        decoration: BoxDecoration(color: AppColor.danger, borderRadius: R.rChip),
+        decoration: BoxDecoration(color: AppColor.dangerDeep, borderRadius: R.rChip),
         child: Text(
           count > 99 ? '99+' : '$count',
           style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),

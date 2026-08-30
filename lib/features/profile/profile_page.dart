@@ -65,7 +65,7 @@ class ProfilePage extends StatelessWidget {
                               label: 'Running',
                               value: '${app.activeSiteCount}',
                               icon: Icons.play_circle_outline_rounded,
-                              valueColor: AppColor.success,
+                              valueColor: Tint.onSuccess(context),
                             ),
                             StatTile(
                               label: 'Days recorded',
@@ -87,7 +87,7 @@ class ProfilePage extends StatelessWidget {
                           label: t.profitPaise >= 0 ? 'In hand' : 'Short by',
                           paise: t.profitPaise,
                           bold: true,
-                          color: t.profitPaise >= 0 ? AppColor.success : AppColor.danger,
+                          color: t.profitPaise >= 0 ? Tint.onSuccess(context) : Tint.onDanger(context),
                           note: 'Received minus spent, across every site',
                         ),
                       ],
@@ -272,13 +272,13 @@ class _PlanStrip extends StatelessWidget {
 
     return SbCard(
       onTap: () => Navigator.pushNamed(context, Routes.plans),
-      color: pro ? AppColor.primaryTint : null,
+      color: pro ? Tint.primary(context) : null,
       borderColor: pro ? AppColor.primary.withValues(alpha: .3) : null,
       padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
       child: Row(
         children: [
           Icon(pro ? Icons.workspace_premium_rounded : Icons.lock_outline_rounded,
-              size: 22, color: pro ? AppColor.primaryDark : AppColor.faint),
+              size: 22, color: pro ? Tint.onPrimary(context) : Tint.faint(context)),
           Gap.m,
           Expanded(
             child: Column(
@@ -300,7 +300,7 @@ class _PlanStrip extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, color: AppColor.faint),
+          Icon(Icons.chevron_right_rounded, color: Tint.faint(context)),
         ],
       ),
     );
@@ -336,7 +336,7 @@ class _CompanyCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(r.$1, size: 16, color: AppColor.faint),
+                  Icon(r.$1, size: 16, color: Tint.faint(context)),
                   Gap.m,
                   SizedBox(
                     width: 96,
@@ -346,7 +346,7 @@ class _CompanyCard extends StatelessWidget {
                     child: Text(
                       r.$3 ?? 'Not set',
                       style: th.textTheme.bodyMedium?.copyWith(
-                        color: r.$3 == null ? AppColor.faint : null,
+                        color: r.$3 == null ? Tint.faint(context) : null,
                         fontStyle: r.$3 == null ? FontStyle.italic : null,
                       ),
                     ),
@@ -383,6 +383,7 @@ class _Link extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
+    final ink = tone == null ? null : Tint.inkOf(context, tone!);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: SbCard(
@@ -390,7 +391,7 @@ class _Link extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
         child: Row(
           children: [
-            Icon(icon, size: 19, color: tone ?? AppColor.primaryDark),
+            Icon(icon, size: 19, color: ink ?? Tint.onPrimary(context)),
             Gap.m,
             Expanded(
               child: Column(
@@ -398,7 +399,7 @@ class _Link extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Text(title, style: th.textTheme.titleSmall?.copyWith(color: tone)),
+                      Text(title, style: th.textTheme.titleSmall?.copyWith(color: ink)),
                       if (locked) ...[Gap.s, const ProChip()],
                     ],
                   ),
@@ -410,11 +411,11 @@ class _Link extends StatelessWidget {
               Container(
                 margin: const EdgeInsets.only(right: 6),
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(color: AppColor.danger, borderRadius: R.rChip),
+                decoration: BoxDecoration(color: AppColor.dangerDeep, borderRadius: R.rChip),
                 child: Text('$badge',
                     style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
               ),
-            const Icon(Icons.chevron_right_rounded, size: 20, color: AppColor.faint),
+            Icon(Icons.chevron_right_rounded, size: 20, color: Tint.faint(context)),
           ],
         ),
       ),

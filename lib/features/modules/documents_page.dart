@@ -362,7 +362,7 @@ class _Thumb extends StatelessWidget {
                   ? Container(
                       color: th.colorScheme.surfaceContainerHighest,
                       alignment: Alignment.center,
-                      child: const Icon(Icons.broken_image_outlined, color: AppColor.muted),
+                      child: Icon(Icons.broken_image_outlined, color: Tint.muted(context)),
                     )
                   : Image.file(
                       f,
@@ -374,7 +374,7 @@ class _Thumb extends StatelessWidget {
                       errorBuilder: (_, __, ___) => Container(
                         color: th.colorScheme.surfaceContainerHighest,
                         alignment: Alignment.center,
-                        child: const Icon(Icons.broken_image_outlined, color: AppColor.muted),
+                        child: Icon(Icons.broken_image_outlined, color: Tint.muted(context)),
                       ),
                     ),
             ),
@@ -424,8 +424,8 @@ class _PaperRow extends StatelessWidget {
             width: 38,
             height: 38,
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: AppColor.primaryTint, borderRadius: R.rInput),
-            child: Icon(_iconOf(file.type), size: 18, color: AppColor.primaryDark),
+            decoration: BoxDecoration(color: Tint.primary(context), borderRadius: R.rInput),
+            child: Icon(_iconOf(file.type), size: 18, color: Tint.onPrimary(context)),
           ),
           Gap.m,
           Expanded(
@@ -443,14 +443,14 @@ class _PaperRow extends StatelessWidget {
                   gone
                       ? 'File missing from this device'
                       : '${DocType.label(file.type)} • ${Attachments.size(file.sizeBytes)} • ${Fmt.date(file.createdAt)}',
-                  style: th.textTheme.bodySmall?.copyWith(color: gone ? AppColor.danger : null),
+                  style: th.textTheme.bodySmall?.copyWith(color: gone ? Tint.onDanger(context) : null),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
           ),
-          const Icon(Icons.more_vert_rounded, size: 18, color: AppColor.faint),
+          Icon(Icons.more_vert_rounded, size: 18, color: Tint.faint(context)),
         ],
       ),
     );

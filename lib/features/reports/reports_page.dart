@@ -299,12 +299,12 @@ class _ReportsViewState extends State<ReportsView> {
                   for (final f in doc.figures)
                     SbCard(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      color: f.emphasis ? AppColor.primaryTint : null,
+                      color: f.emphasis ? Tint.primary(context) : null,
                       child: StatTile(
                         label: f.label,
                         value: _figureText(f),
                         valueSize: 16,
-                        valueColor: f.emphasis ? AppColor.primaryDark : null,
+                        valueColor: f.emphasis ? Tint.onPrimary(context) : null,
                       ),
                     ),
                 ],
@@ -317,7 +317,7 @@ class _ReportsViewState extends State<ReportsView> {
                 leading: Icon(
                   t.isEmpty ? Icons.remove_circle_outline : Icons.table_rows_rounded,
                   size: 18,
-                  color: t.isEmpty ? AppColor.faint : AppColor.success,
+                  color: t.isEmpty ? Tint.faint(context) : Tint.onSuccess(context),
                 ),
                 title: Text(t.title, style: Theme.of(c).textTheme.titleSmall),
                 subtitle: Text(t.isEmpty
@@ -732,13 +732,13 @@ class _ReportCard extends StatelessWidget {
             Container(
               width: 34,
               height: 34,
-              decoration: BoxDecoration(color: AppColor.primaryTint, borderRadius: R.rInput),
+              decoration: BoxDecoration(color: Tint.primary(context), borderRadius: R.rInput),
               child: busy
                   ? const Padding(
                       padding: EdgeInsets.all(9),
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Icon(_icon, size: 19, color: AppColor.primaryDark),
+                  : Icon(_icon, size: 19, color: Tint.onPrimary(context)),
             ),
             Gap.m,
             Expanded(
@@ -752,7 +752,7 @@ class _ReportCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text('Pick one site for this report',
-                          style: th.textTheme.labelSmall?.copyWith(color: AppColor.warning)),
+                          style: th.textTheme.labelSmall?.copyWith(color: Tint.onWarning(context))),
                     ),
                 ],
               ),
@@ -777,7 +777,7 @@ class _ExportTile extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: Icon(pdf ? Icons.picture_as_pdf_rounded : Icons.table_chart_rounded,
-          color: pdf ? AppColor.danger : AppColor.success),
+          color: pdf ? Tint.onDanger(context) : Tint.onSuccess(context)),
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text([
         Exporter.sizeOf(file),

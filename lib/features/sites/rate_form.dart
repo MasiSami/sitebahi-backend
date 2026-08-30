@@ -226,7 +226,7 @@ class _RateFormState extends State<RateForm> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text('Enter the rate in rupees, e.g. 22 or 22.50',
-                  style: th.textTheme.labelSmall?.copyWith(color: AppColor.danger)),
+                  style: th.textTheme.labelSmall?.copyWith(color: Tint.onDanger(context))),
             ),
           Gap.m,
           _pair(
@@ -248,11 +248,11 @@ class _RateFormState extends State<RateForm> {
             Gap.m,
             SbCard(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              color: AppColor.primaryTint,
+              color: Tint.primary(context),
               borderColor: AppColor.primary.withValues(alpha: .22),
               child: Row(
                 children: [
-                  const Icon(Icons.functions_rounded, size: 16, color: AppColor.primaryDark),
+                  Icon(Icons.functions_rounded, size: 16, color: Tint.onPrimary(context)),
                   Gap.s,
                   Expanded(
                     child: Text(
@@ -261,7 +261,7 @@ class _RateFormState extends State<RateForm> {
                     ),
                   ),
                   Text(Fmt.money(contract),
-                      style: th.textTheme.titleSmall?.copyWith(color: AppColor.primaryDark)),
+                      style: th.textTheme.titleSmall?.copyWith(color: Tint.onPrimary(context))),
                 ],
               ),
             ),

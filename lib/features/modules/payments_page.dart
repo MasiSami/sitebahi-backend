@@ -167,20 +167,20 @@ class _PaymentsPageState extends State<PaymentsPage> {
                           label: 'Received',
                           value: Fmt.moneyShort(inPaise),
                           valueSize: 16,
-                          valueColor: AppColor.success,
+                          valueColor: Tint.onSuccess(context),
                         ),
                         StatTile(
                           label: 'Paid out',
                           value: Fmt.moneyShort(outPaise),
                           valueSize: 16,
-                          valueColor: AppColor.danger,
+                          valueColor: Tint.onDanger(context),
                         ),
                         if (showsBoth)
                           StatTile(
                             label: 'Net',
                             value: Fmt.moneyShort(inPaise - outPaise),
                             valueSize: 16,
-                            valueColor: inPaise - outPaise >= 0 ? AppColor.success : AppColor.danger,
+                            valueColor: inPaise - outPaise >= 0 ? Tint.onSuccess(context) : Tint.onDanger(context),
                           ),
                       ],
                     ),
@@ -230,7 +230,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
           FloatingActionButton.small(
             heroTag: 'pay-out',
             tooltip: 'Money paid out',
-            backgroundColor: AppColor.dangerTint,
+            backgroundColor: Tint.danger(context),
             foregroundColor: AppColor.danger,
             elevation: 0,
             onPressed: () => _edit(direction: 'out'),
@@ -260,6 +260,9 @@ class _PaymentRow extends StatelessWidget {
     final th = Theme.of(context);
     final incoming = payment.direction == 'in';
     final c = incoming ? AppColor.success : AppColor.danger;
+    // [c] is the wash behind the arrow; the arrow itself and the amount are
+    // text-weight and take the readable ink for it.
+    final ink = Tint.inkOf(context, c);
 
     return SbCard(
       onTap: onTap,
@@ -271,7 +274,7 @@ class _PaymentRow extends StatelessWidget {
             height: 40,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: c.withValues(alpha: .12), borderRadius: R.rInput),
-            child: Icon(incoming ? Icons.south_west_rounded : Icons.north_east_rounded, size: 18, color: c),
+            child: Icon(incoming ? Icons.south_west_rounded : Icons.north_east_rounded, size: 18, color: ink),
           ),
           Gap.m,
           Expanded(
@@ -304,7 +307,7 @@ class _PaymentRow extends StatelessWidget {
           Gap.s,
           Text(
             '${incoming ? '+' : '−'}${Fmt.moneyShort(payment.amountPaise)}',
-            style: th.textTheme.titleSmall?.copyWith(color: c),
+            style: th.textTheme.titleSmall?.copyWith(color: ink),
           ),
         ],
       ),
@@ -462,13 +465,13 @@ class _PaymentFormState extends State<_PaymentForm> {
         if (over) ...[
           Gap.m,
           SbCard(
-            color: AppColor.warningTint,
+            color: Tint.warning(context),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Text(
               'That is more than bill ${bill.number} still has due '
               '(${Fmt.money(bill.outstandingPaise)}). Saving will be refused — record the '
               'excess without a bill tag, or raise the next bill first.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColor.warning),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Tint.onWarning(context)),
             ),
           ),
         ],

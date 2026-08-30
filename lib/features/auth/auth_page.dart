@@ -409,7 +409,7 @@ class _Tab extends StatelessWidget {
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? AppColor.primaryDark : AppColor.muted,
+              color: selected ? Tint.onPrimary(context) : Tint.muted(context),
             ),
           ),
         ),
@@ -442,13 +442,13 @@ class _ErrorLine extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(Icons.error_outline_rounded, size: 15, color: AppColor.danger),
+        Icon(Icons.error_outline_rounded, size: 15, color: Tint.onDanger(context)),
         const SizedBox(width: 6),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(text, style: const TextStyle(fontSize: 12.5, color: AppColor.danger, height: 1.35)),
+              Text(text, style: TextStyle(fontSize: 12.5, color: Tint.onDanger(context), height: 1.35)),
               if (to != null && onSwitch != null)
                 TextButton(
                   onPressed: () => onSwitch!(to),

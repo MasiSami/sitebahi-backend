@@ -188,7 +188,7 @@ class _Header extends StatelessWidget {
                         icon: const Icon(Icons.workspace_premium_outlined, size: 17),
                         label: const Text('Go Pro'),
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColor.primary,
+                          foregroundColor: Tint.onPrimary(context),
                           side: const BorderSide(color: AppColor.primary),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
@@ -245,7 +245,7 @@ class _TotalsStrip extends StatelessWidget {
     final profit = totals.profitPaise;
     return SbCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      color: AppColor.primaryTint,
+      color: Tint.primary(context),
       borderColor: AppColor.primary.withValues(alpha: .22),
       child: LayoutBuilder(
         builder: (c, box) {
@@ -255,7 +255,7 @@ class _TotalsStrip extends StatelessWidget {
             StatTile(
               label: profit < 0 ? 'Net outflow' : 'Net in hand',
               value: Fmt.moneyShort(profit.abs()),
-              valueColor: profit < 0 ? AppColor.danger : AppColor.success,
+              valueColor: profit < 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
               icon: profit < 0 ? Icons.trending_down_rounded : Icons.trending_up_rounded,
             ),
             StatTile(
@@ -373,9 +373,9 @@ class SiteCard extends StatelessWidget {
                 ),
               ),
               if (site.pinned)
-                const Padding(
-                  padding: EdgeInsets.only(right: 2),
-                  child: Icon(Icons.push_pin_rounded, size: 14, color: AppColor.primary),
+                Padding(
+                  padding: const EdgeInsets.only(right: 2),
+                  child: Icon(Icons.push_pin_rounded, size: 14, color: Tint.onPrimary(context)),
                 ),
               IconButton(
                 onPressed: () => siteMenu(context, site),
@@ -427,7 +427,7 @@ class SiteCard extends StatelessWidget {
                   child: StatTile(
                     label: profit < 0 ? 'Yet to recover' : 'Profit',
                     value: Fmt.moneyShort(profit.abs()),
-                    valueColor: profit < 0 ? AppColor.danger : AppColor.success,
+                    valueColor: profit < 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
                     valueSize: 17,
                     align: CrossAxisAlignment.center,
                   ),
@@ -457,7 +457,7 @@ class SiteCard extends StatelessWidget {
                     over
                         ? '${Fmt.pct(burn)} of ${site.projectValuePaise > 0 ? 'contract' : 'budget'} spent — over by ${Fmt.moneyShort(totals.investedPaise - ceiling)}'
                         : '${Fmt.pct(burn)} of ${site.projectValuePaise > 0 ? 'contract' : 'budget'} spent',
-                    style: th.textTheme.labelSmall?.copyWith(color: over ? AppColor.danger : null),
+                    style: th.textTheme.labelSmall?.copyWith(color: over ? Tint.onDanger(context) : null),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

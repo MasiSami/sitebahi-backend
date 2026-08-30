@@ -9,12 +9,35 @@ class AppColor {
 
   static const primary = Color(0xFFF97316); // safety amber
   static const primaryDark = Color(0xFFEA580C);
+
+  /// Orange-700, and the only orange in here that is safe against white.
+  ///
+  /// White on [primary] is 2.80:1 and on [primaryDark] 3.56:1; read the other
+  /// way round — orange text on a white card — they are 2.64:1 and 3.56:1. Both
+  /// are under the 4.5:1 a small label needs. This one is 5.18:1 either way, so
+  /// it does two jobs: the brand ink for text and icons in light mode, and the
+  /// fill under any white text too small to clear the large-text bar.
+  /// contrast_test.dart is what found it.
+  static const primaryDeep = Color(0xFFC2410C);
+
   static const primaryTint = Color(0xFFFFF4EC);
 
   static const ink = Color(0xFF0F172A);
   static const body = Color(0xFF334155);
-  static const muted = Color(0xFF64748B);
-  static const faint = Color(0xFF94A3B8);
+
+  /// Slate-600, not slate-500. Every secondary label in the app is this colour,
+  /// and at slate-500 (#64748B) it landed on 4.40:1 against the cards and
+  /// 4.48:1 against the page — a hair under the 4.5:1 the guideline asks for, in
+  /// eighty-odd places. This is 7.1:1 on white and still clearly a step quieter
+  /// than [body]. contrast_test.dart is what found it.
+  static const muted = Color(0xFF475569);
+
+  /// Gray-500, not slate-400. Slate-400 (#94A3B8) is 2.56:1 on a white card, and
+  /// that is what the home screen's quick-action labels, "Nothing paid yet",
+  /// every chevron and every empty-state glyph were set in — legible if you
+  /// looked for them, invisible at a glance. This is 4.8:1 and still a clear step
+  /// lighter than [muted].
+  static const faint = Color(0xFF6B7280);
 
   static const bg = Color(0xFFF7F8FA);
   static const surface = Color(0xFFFFFFFF);
@@ -22,8 +45,14 @@ class AppColor {
 
   static const success = Color(0xFF16A34A);
   static const successTint = Color(0xFFDCFCE7);
+  /// A green dark enough to carry white text: white on [success] is 3.30:1,
+  /// on this 4.55:1. Fills only — as ink use [Tint.onSuccess].
+  static const successDeep = Color(0xFF15803D);
   static const danger = Color(0xFFDC2626);
   static const dangerTint = Color(0xFFFEE2E2);
+  /// A red dark enough to carry white text: white on [danger] is 4.40:1 —
+  /// just under the bar for a 10px count badge — on this 5.95:1.
+  static const dangerDeep = Color(0xFFB91C1C);
   static const warning = Color(0xFFF59E0B);
   static const warningTint = Color(0xFFFEF3C7);
   static const info = Color(0xFF2563EB);
@@ -36,6 +65,107 @@ class AppColor {
   static const dInk = Color(0xFFF1F5F9);
   static const dBody = Color(0xFFCBD5E1);
   static const dMuted = Color(0xFF94A3B8);
+  static const dFaint = Color(0xFF7C8AA0);
+
+  // Dark counterparts of the five tints above. The first two are the values the
+  // theme already uses for primaryContainer and errorContainer, so a tinted
+  // panel and a Material container of the same role do not disagree.
+  static const dPrimaryTint = Color(0xFF3A2412);
+  static const dSuccessTint = Color(0xFF10291C);
+  static const dDangerTint = Color(0xFF3A1414);
+  static const dWarningTint = Color(0xFF3A2A0E);
+  static const dInfoTint = Color(0xFF12233F);
+
+  /// Amber accent for text and icons sitting on [dPrimaryTint]; [primaryDark] is
+  /// too dark against it.
+  static const dPrimaryInk = Color(0xFFFFD5B5);
+}
+
+/// Tinted panels and secondary label colours, resolved against the live theme.
+///
+/// A tint is a *surface*, and the text drawn on it comes from the theme — which
+/// in dark mode is near-white. Painting the light tint underneath, which is what
+/// a bare `AppColor.primaryTint` does, leaves the panel perfectly legible in
+/// light mode and blank in dark mode. That is exactly what happened to the money
+/// cards on the home, site and day screens: cream card, cream-white numbers.
+///
+/// The same trap in reverse applies to `AppColor.muted`, `faint` and `body`.
+/// They are dark slate, so on a dark card they disappear. Every one of them has
+/// a counterpart here.
+///
+/// Rule of thumb: if a colour is being used as a *background*, or as text on a
+/// surface this widget does not itself paint, take it from here and not from
+/// [AppColor].
+class Tint {
+  const Tint._();
+
+  static bool _dark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
+
+  static Color primary(BuildContext c) => _dark(c) ? AppColor.dPrimaryTint : AppColor.primaryTint;
+  static Color success(BuildContext c) => _dark(c) ? AppColor.dSuccessTint : AppColor.successTint;
+  static Color danger(BuildContext c) => _dark(c) ? AppColor.dDangerTint : AppColor.dangerTint;
+  static Color warning(BuildContext c) => _dark(c) ? AppColor.dWarningTint : AppColor.warningTint;
+  static Color info(BuildContext c) => _dark(c) ? AppColor.dInfoTint : AppColor.infoTint;
+
+  /// Secondary label colour — captions, units, "3 days ago".
+  static Color muted(BuildContext c) => _dark(c) ? AppColor.dMuted : AppColor.muted;
+
+  /// Tertiary: chevrons, empty-state icons, disabled marks.
+  static Color faint(BuildContext c) => _dark(c) ? AppColor.dFaint : AppColor.faint;
+
+  /// Body copy set explicitly rather than through the text theme.
+  static Color body(BuildContext c) => _dark(c) ? AppColor.dBody : AppColor.body;
+
+  /// Amber accent for text and icons that sit on [primary] — and on plain white,
+  /// which is where [AppColor.primary] itself is too light to read.
+  static Color onPrimary(BuildContext c) => _dark(c) ? AppColor.dPrimaryInk : AppColor.primaryDeep;
+
+  /// Ink for the "careful" notes that sit on [warning]. The light value is
+  /// amber-800, which on the dark tint is all but invisible.
+  static Color onWarning(BuildContext c) => _dark(c) ? const Color(0xFFFCD34D) : const Color(0xFF92400E);
+
+  /// Ink for text on [success], [danger] and [info].
+  static Color onSuccess(BuildContext c) => _dark(c) ? const Color(0xFF4ADE80) : const Color(0xFF166534);
+  static Color onDanger(BuildContext c) => _dark(c) ? const Color(0xFFFCA5A5) : const Color(0xFF991B1B);
+  static Color onInfo(BuildContext c) => _dark(c) ? const Color(0xFF93C5FD) : const Color(0xFF1E40AF);
+
+  /// Foreground for a control that is switched off. Flutter's M3 default is
+  /// [ColorScheme.onSurface] at 38%, which over white is #A4A7AE — 2.42:1, the
+  /// only finding the readability audit had left. WCAG exempts inactive
+  /// controls, but a greyed "clear history" the user cannot find is still a bug.
+  /// At 55% the same blend is #7B7F8A, 4.01:1, and still reads as switched off
+  /// next to the 15.6:1 of live ink.
+  static Color disabled(BuildContext c) =>
+      (_dark(c) ? AppColor.dInk : AppColor.ink).withValues(alpha: .55);
+
+  /// Style for an [IconButton] that can be switched off. [AppBar] rebuilds the
+  /// [IconButtonThemeData] for its own leading and actions and overwrites the
+  /// foreground it finds there, so an app-bar action cannot inherit
+  /// [Tint.disabled] from the theme — it has to be handed the style directly.
+  /// Only the disabled colour is set, so the enabled one still comes from the
+  /// app bar.
+  static ButtonStyle iconAction(BuildContext c) =>
+      IconButton.styleFrom(disabledForegroundColor: disabled(c));
+
+  /// The readable counterpart of a saturated fill, for the very common case
+  /// where one variable is both the wash behind a chip and the words on it.
+  ///
+  /// The fill is fine as a fill. As *text* the same value is 3.30:1 for green on
+  /// a white card, 2.15:1 for amber and 2.64:1 for the brand orange — so the
+  /// pattern `Container(color: c.withValues(alpha: .12), child: Text(…, color: c))`
+  /// was unreadable everywhere it appeared. Pass the fill through here for the
+  /// text and icon, and leave the wash alone.
+  ///
+  /// Anything not recognised is returned untouched: a caller that already hands
+  /// in a resolved ink keeps it.
+  static Color inkOf(BuildContext c, Color fill) {
+    if (fill == AppColor.success) return onSuccess(c);
+    if (fill == AppColor.danger) return onDanger(c);
+    if (fill == AppColor.warning) return onWarning(c);
+    if (fill == AppColor.info) return onInfo(c);
+    if (fill == AppColor.primary || fill == AppColor.primaryDark) return onPrimary(c);
+    return fill;
+  }
 }
 
 /// Semantic status used by sites, bills, tasks.
@@ -56,6 +186,19 @@ extension StatusToneX on StatusTone {
         StatusTone.delayed => AppColor.warningTint,
         StatusTone.completed => AppColor.infoTint,
         StatusTone.pending => const Color(0xFFF1F5F9),
+      };
+
+  /// Readable ink for a pill of this tone.
+  ///
+  /// [color] is the dot colour: fully saturated, and as text it only manages
+  /// 3.0:1 on its own light tint and 3.97:1 on the dark one. These are the same
+  /// inks the rest of the app uses on a tinted panel.
+  Color ink(BuildContext c) => switch (this) {
+        StatusTone.active => Tint.onSuccess(c),
+        StatusTone.inactive => Tint.onDanger(c),
+        StatusTone.delayed => Tint.onWarning(c),
+        StatusTone.completed => Tint.onInfo(c),
+        StatusTone.pending => Tint.body(c),
       };
 
   String get label => switch (this) {
@@ -136,18 +279,25 @@ class AppTheme {
     final body = isDark ? AppColor.dBody : AppColor.body;
     final muted = isDark ? AppColor.dMuted : AppColor.muted;
 
+    /// The brand as *ink*. The orange that works on a page is not the orange
+    /// that works as text on it: [AppColor.primary] is 2.64:1 on a white card
+    /// and [AppColor.primaryDark] 3.56:1, both short of the 4.5:1 a 13px label
+    /// needs. This is the pair `Tint.onPrimary` hands out, kept here too so the
+    /// widgets whose colours come from the theme agree with the ones that do not.
+    final brandInk = isDark ? AppColor.dPrimaryInk : AppColor.primaryDeep;
+
     final scheme = ColorScheme(
       brightness: b,
       primary: AppColor.primary,
       onPrimary: Colors.white,
-      primaryContainer: isDark ? const Color(0xFF3A2412) : AppColor.primaryTint,
-      onPrimaryContainer: isDark ? const Color(0xFFFFD5B5) : AppColor.primaryDark,
+      primaryContainer: isDark ? AppColor.dPrimaryTint : AppColor.primaryTint,
+      onPrimaryContainer: isDark ? AppColor.dPrimaryInk : AppColor.primaryDeep,
       secondary: AppColor.info,
       onSecondary: Colors.white,
       error: AppColor.danger,
       onError: Colors.white,
-      errorContainer: isDark ? const Color(0xFF3A1414) : AppColor.dangerTint,
-      onErrorContainer: isDark ? const Color(0xFFFFC9C9) : AppColor.danger,
+      errorContainer: isDark ? AppColor.dDangerTint : AppColor.dangerTint,
+      onErrorContainer: isDark ? const Color(0xFFFFC9C9) : const Color(0xFF991B1B),
       surface: surface,
       onSurface: ink,
       onSurfaceVariant: body,
@@ -223,7 +373,7 @@ class AppTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         hintStyle: t(14, FontWeight.w400, c: muted),
         labelStyle: t(13, FontWeight.w500, c: muted),
-        floatingLabelStyle: t(13, FontWeight.w500, c: AppColor.primary),
+        floatingLabelStyle: t(13, FontWeight.w500, c: brandInk),
         border: OutlineInputBorder(borderRadius: R.rInput, borderSide: BorderSide(color: border)),
         enabledBorder: OutlineInputBorder(borderRadius: R.rInput, borderSide: BorderSide(color: border)),
         focusedBorder: OutlineInputBorder(
@@ -236,8 +386,14 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppColor.primary,
+          // Not [AppColor.primary]: a 14.5px label is not "large text" whichever
+          // way you read the guideline, and white on the brand orange is 2.80:1
+          // — the single biggest group in the audit, 37 labels across both
+          // themes. On primaryDeep the same white is 5.18:1.
+          backgroundColor: AppColor.primaryDeep,
           foregroundColor: Colors.white,
+          // 38% of ink on the 12% grey of a disabled fill is 1.9:1; 55% is 3.15:1.
+          disabledForegroundColor: ink.withValues(alpha: .55),
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 20),
           shape: RoundedRectangleBorder(borderRadius: R.rInput),
@@ -248,6 +404,7 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: ink,
+          disabledForegroundColor: ink.withValues(alpha: .55),
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 20),
           side: BorderSide(color: border),
@@ -257,13 +414,25 @@ class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: AppColor.primaryDark,
-          textStyle: t(14, FontWeight.w600, c: AppColor.primaryDark),
+          foregroundColor: brandInk,
+          disabledForegroundColor: ink.withValues(alpha: .55),
+          textStyle: t(14, FontWeight.w600, c: brandInk),
           minimumSize: const Size(0, 40),
         ),
       ),
+      // Disabled icons, for every icon button that is not an app-bar action —
+      // see [Tint.disabled] for the arithmetic and [Tint.iconAction] for why the
+      // app bar needs its own hand-off. Null for every other state lets
+      // ButtonStyleButton fall through to its own default.
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.disabled) ? ink.withValues(alpha: .55) : null,
+          ),
+        ),
+      ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: AppColor.primary,
+        backgroundColor: AppColor.primaryDeep,
         foregroundColor: Colors.white,
         elevation: 2,
       ),
@@ -283,12 +452,12 @@ class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: isDark ? const Color(0xFF3A2412) : AppColor.primaryTint,
+        indicatorColor: isDark ? AppColor.dPrimaryTint : AppColor.primaryTint,
         elevation: 0,
         height: 66,
         labelTextStyle: WidgetStatePropertyAll(t(11.5, FontWeight.w500, c: muted)),
         iconTheme: WidgetStateProperty.resolveWith(
-          (s) => IconThemeData(size: 23, color: s.contains(WidgetState.selected) ? AppColor.primaryDark : muted),
+          (s) => IconThemeData(size: 23, color: s.contains(WidgetState.selected) ? brandInk : muted),
         ),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       ),
@@ -313,7 +482,7 @@ class AppTheme {
         showDragHandle: true,
       ),
       tabBarTheme: TabBarThemeData(
-        labelColor: AppColor.primaryDark,
+        labelColor: brandInk,
         unselectedLabelColor: muted,
         indicatorColor: AppColor.primary,
         indicatorSize: TabBarIndicatorSize.tab,

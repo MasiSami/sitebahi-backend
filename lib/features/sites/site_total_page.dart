@@ -249,7 +249,7 @@ class _HeadlineCard extends StatelessWidget {
     final projected = totals.projectedProfitPaise;
     return SbCard(
       padding: const EdgeInsets.all(16),
-      color: AppColor.primaryTint,
+      color: Tint.primary(context),
       borderColor: AppColor.primary.withValues(alpha: .25),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -261,7 +261,7 @@ class _HeadlineCard extends StatelessWidget {
                 child: StatTile(
                   label: profit < 0 ? 'Yet to recover' : 'Profit so far',
                   value: Fmt.money(profit.abs()),
-                  valueColor: profit < 0 ? AppColor.danger : AppColor.success,
+                  valueColor: profit < 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
                   valueSize: 22,
                   align: CrossAxisAlignment.end,
                 ),
@@ -284,7 +284,7 @@ class _HeadlineCard extends StatelessWidget {
               note: 'If the whole contract is billed at this burn rate',
               paise: projected.abs(),
               bold: true,
-              color: projected < 0 ? AppColor.danger : AppColor.success,
+              color: projected < 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
               icon: Icons.insights_rounded,
             ),
             Gap.xs,
@@ -301,7 +301,7 @@ class _HeadlineCard extends StatelessWidget {
               label: 'Recorded but not paid out',
               note: 'Wages and vendor bills still pending',
               paise: totals.unpaidPaise,
-              color: AppColor.warning,
+              color: Tint.onWarning(context),
               icon: Icons.pending_actions_rounded,
             ),
           ],
@@ -385,7 +385,7 @@ class _BucketCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(_iconFor(kind), size: 17, color: income ? AppColor.success : AppColor.primaryDark),
+                Icon(_iconFor(kind), size: 17, color: income ? Tint.onSuccess(context) : Tint.onPrimary(context)),
                 Gap.s,
                 Expanded(
                   child: Column(
@@ -403,7 +403,7 @@ class _BucketCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: income ? AppColor.success : th.colorScheme.onSurface,
+                    color: income ? Tint.onSuccess(context) : th.colorScheme.onSurface,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),

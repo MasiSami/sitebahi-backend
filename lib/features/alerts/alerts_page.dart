@@ -135,7 +135,7 @@ class _AlertCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
-    final (color, tint, icon) = _look(alert);
+    final (color, tint, icon) = _look(context, alert);
     final resolved = alert.resolved;
 
     return Opacity(
@@ -151,7 +151,7 @@ class _AlertCard extends StatelessWidget {
               width: 38,
               height: 38,
               decoration: BoxDecoration(color: tint, borderRadius: R.rInput),
-              child: Icon(icon, size: 20, color: color),
+              child: Icon(icon, size: 20, color: Tint.inkOf(context, color)),
             ),
             Gap.m,
             Expanded(
@@ -176,7 +176,7 @@ class _AlertCard extends StatelessWidget {
                   ),
                   if (alert.body.isNotEmpty) ...[
                     const SizedBox(height: 3),
-                    Text(alert.body, style: th.textTheme.bodyMedium?.copyWith(color: AppColor.body)),
+                    Text(alert.body, style: th.textTheme.bodyMedium?.copyWith(color: Tint.body(context))),
                   ],
                   const SizedBox(height: 6),
                   Row(
@@ -206,10 +206,10 @@ class _AlertCard extends StatelessWidget {
     );
   }
 
-  (Color, Color, IconData) _look(AppAlert a) {
-    if (a.severity == 'critical') return (AppColor.danger, AppColor.dangerTint, _typeIcon(a.type));
-    if (a.severity == 'warning') return (AppColor.warning, AppColor.warningTint, _typeIcon(a.type));
-    return (AppColor.info, AppColor.infoTint, _typeIcon(a.type));
+  (Color, Color, IconData) _look(BuildContext context, AppAlert a) {
+    if (a.severity == 'critical') return (AppColor.danger, Tint.danger(context), _typeIcon(a.type));
+    if (a.severity == 'warning') return (AppColor.warning, Tint.warning(context), _typeIcon(a.type));
+    return (AppColor.info, Tint.info(context), _typeIcon(a.type));
   }
 
   IconData _typeIcon(String type) => switch (type) {
@@ -236,7 +236,7 @@ class _LockedAlerts extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.notifications_active_outlined, size: 56, color: AppColor.faint),
+            Icon(Icons.notifications_active_outlined, size: 56, color: Tint.faint(context)),
             Gap.l,
             Text('Alerts are a Pro feature', style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
             Gap.s,

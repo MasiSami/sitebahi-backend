@@ -33,7 +33,7 @@ class PrivacyPage extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppColor.primaryTint.withValues(alpha: .5),
+                    color: Tint.primary(context).withValues(alpha: .5),
                     borderRadius: R.rCard,
                     border: Border.all(color: AppColor.primary.withValues(alpha: .18)),
                   ),
@@ -42,7 +42,7 @@ class PrivacyPage extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.lock_outline_rounded, size: 18, color: AppColor.primaryDark),
+                          Icon(Icons.lock_outline_rounded, size: 18, color: Tint.onPrimary(context)),
                           Gap.s,
                           Text('${AppConfig.appName} ${AppConfig.appVersion}',
                               style: th.textTheme.titleSmall),
@@ -56,7 +56,7 @@ class PrivacyPage extends StatelessWidget {
                       Gap.s,
                       Text(
                         Legal.privacyIntro,
-                        style: th.textTheme.bodyMedium?.copyWith(color: AppColor.body, height: 1.45),
+                        style: th.textTheme.bodyMedium?.copyWith(color: Tint.body(context), height: 1.45),
                       ),
                     ],
                   ),
@@ -70,7 +70,7 @@ class PrivacyPage extends StatelessWidget {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
                         p,
-                        style: th.textTheme.bodyMedium?.copyWith(color: AppColor.body, height: 1.45),
+                        style: th.textTheme.bodyMedium?.copyWith(color: Tint.body(context), height: 1.45),
                       ),
                     ),
                   Gap.m,
@@ -81,7 +81,7 @@ class PrivacyPage extends StatelessWidget {
                 const SizedBox(height: 5),
                 Text(
                   'Write to ${AppConfig.supportEmail} and a person will answer.',
-                  style: th.textTheme.bodyMedium?.copyWith(color: AppColor.body, height: 1.45),
+                  style: th.textTheme.bodyMedium?.copyWith(color: Tint.body(context), height: 1.45),
                 ),
                 Gap.m,
                 Row(

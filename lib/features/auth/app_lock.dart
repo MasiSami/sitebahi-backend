@@ -195,15 +195,15 @@ class _AppLockScreenState extends State<AppLockScreen> {
                     Gap.m,
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(color: AppColor.dangerTint, borderRadius: R.rInput),
+                      decoration: BoxDecoration(color: Tint.danger(context), borderRadius: R.rInput),
                       child: Row(
                         children: [
-                          const Icon(Icons.timer_outlined, size: 16, color: AppColor.danger),
+                          Icon(Icons.timer_outlined, size: 16, color: Tint.onDanger(context)),
                           Gap.s,
                           Expanded(
                             child: Text(
                               '${_error ?? ''} $_waitLabel.',
-                              style: const TextStyle(fontSize: 12.5, color: AppColor.danger, height: 1.35),
+                              style: TextStyle(fontSize: 12.5, color: Tint.onDanger(context), height: 1.35),
                             ),
                           ),
                         ],
@@ -213,12 +213,12 @@ class _AppLockScreenState extends State<AppLockScreen> {
                     Gap.s,
                     Row(
                       children: [
-                        const Icon(Icons.error_outline_rounded, size: 15, color: AppColor.danger),
+                        Icon(Icons.error_outline_rounded, size: 15, color: Tint.onDanger(context)),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             _error!,
-                            style: const TextStyle(fontSize: 12.5, color: AppColor.danger, height: 1.35),
+                            style: TextStyle(fontSize: 12.5, color: Tint.onDanger(context), height: 1.35),
                           ),
                         ),
                       ],
@@ -410,12 +410,12 @@ class _PinSetupFormState extends State<_PinSetupForm> {
           Gap.s,
           Row(
             children: [
-              const Icon(Icons.error_outline_rounded, size: 15, color: AppColor.danger),
+              Icon(Icons.error_outline_rounded, size: 15, color: Tint.onDanger(context)),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   _error!,
-                  style: const TextStyle(fontSize: 12.5, color: AppColor.danger, height: 1.35),
+                  style: TextStyle(fontSize: 12.5, color: Tint.onDanger(context), height: 1.35),
                 ),
               ),
             ],
@@ -424,18 +424,18 @@ class _PinSetupFormState extends State<_PinSetupForm> {
         Gap.m,
         Container(
           padding: const EdgeInsets.all(11),
-          decoration: BoxDecoration(color: AppColor.warningTint, borderRadius: R.rInput),
-          child: const Row(
+          decoration: BoxDecoration(color: Tint.warning(context), borderRadius: R.rInput),
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.warning_amber_rounded, size: 16, color: Color(0xFF92400E)),
+              Icon(Icons.warning_amber_rounded, size: 16, color: Tint.onWarning(context)),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Write this PIN down somewhere safe. It is stored as a one-way '
                   'fingerprint, so nobody — not even us — can recover it, and the only '
                   'way past a forgotten PIN is erasing the data on this device.',
-                  style: TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF92400E)),
+                  style: TextStyle(fontSize: 12, height: 1.4, color: Tint.onWarning(context)),
                 ),
               ),
             ],

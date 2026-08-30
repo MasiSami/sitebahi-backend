@@ -161,8 +161,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                           width: 38,
                           height: 38,
                           alignment: Alignment.center,
-                          decoration: BoxDecoration(color: AppColor.primaryTint, borderRadius: R.rInput),
-                          child: const Icon(Icons.folder_open_rounded, size: 18, color: AppColor.primaryDark),
+                          decoration: BoxDecoration(color: Tint.primary(context), borderRadius: R.rInput),
+                          child: Icon(Icons.folder_open_rounded, size: 18, color: Tint.onPrimary(context)),
                         ),
                         Gap.m,
                         Expanded(
@@ -179,7 +179,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                             ],
                           ),
                         ),
-                        const Icon(Icons.chevron_right_rounded, size: 20, color: AppColor.faint),
+                        Icon(Icons.chevron_right_rounded, size: 20, color: Tint.faint(context)),
                       ],
                     ),
                   ),
@@ -261,7 +261,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             heroTag: 'rate-fab',
             onPressed: () => addRateFlow(context, siteId: site.id, siteName: site.name),
             backgroundColor: Theme.of(context).colorScheme.surface,
-            foregroundColor: AppColor.primaryDark,
+            foregroundColor: Tint.onPrimary(context),
             elevation: 2,
             icon: const Icon(Icons.handshake_outlined, size: 19),
             label: const Text('Work rate'),
@@ -437,19 +437,19 @@ class _TotalCard extends StatelessWidget {
     return SbCard(
       onTap: () => Navigator.pushNamed(context, Routes.siteTotal, arguments: site.id),
       padding: const EdgeInsets.all(16),
-      color: AppColor.primaryTint,
+      color: Tint.primary(context),
       borderColor: AppColor.primary.withValues(alpha: .25),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              const Icon(Icons.functions_rounded, size: 18, color: AppColor.primaryDark),
+              Icon(Icons.functions_rounded, size: 18, color: Tint.onPrimary(context)),
               Gap.s,
               Expanded(
                 child: Text(
                   'TOTAL',
-                  style: th.textTheme.titleSmall?.copyWith(letterSpacing: 1.6, color: AppColor.primaryDark),
+                  style: th.textTheme.titleSmall?.copyWith(letterSpacing: 1.6, color: Tint.onPrimary(context)),
                 ),
               ),
               Text('${totals.dayCount} days', style: th.textTheme.labelSmall),
@@ -464,7 +464,7 @@ class _TotalCard extends StatelessWidget {
                 child: StatTile(
                   label: profit < 0 ? 'Yet to recover' : 'Total profit',
                   value: Fmt.money(profit.abs()),
-                  valueColor: profit < 0 ? AppColor.danger : AppColor.success,
+                  valueColor: profit < 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
                   valueSize: 20,
                   align: CrossAxisAlignment.end,
                 ),
@@ -503,7 +503,7 @@ class _TotalCard extends StatelessWidget {
               paise: totals.unpaidPaise,
               note: 'Wages and vendor bills pending',
               icon: Icons.pending_actions_rounded,
-              color: AppColor.warning,
+              color: Tint.onWarning(context),
             ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 9),
@@ -558,7 +558,7 @@ class _DayRow extends StatelessWidget {
               height: 46,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: day.isEmpty ? th.colorScheme.surfaceContainerHighest : AppColor.primaryTint,
+                color: day.isEmpty ? th.colorScheme.surfaceContainerHighest : Tint.primary(context),
                 borderRadius: R.rInput,
               ),
               child: Column(
@@ -568,7 +568,7 @@ class _DayRow extends StatelessWidget {
                   Text(
                     '${day.dayNumber}',
                     style: th.textTheme.titleMedium?.copyWith(
-                      color: day.isEmpty ? th.textTheme.bodySmall?.color : AppColor.primaryDark,
+                      color: day.isEmpty ? th.textTheme.bodySmall?.color : Tint.onPrimary(context),
                       height: 1,
                     ),
                   ),
@@ -584,9 +584,9 @@ class _DayRow extends StatelessWidget {
                     children: [
                       Text('${Fmt.dow(day.date)}, ${Fmt.date(day.date)}', style: th.textTheme.titleSmall),
                       if (day.locked)
-                        const Padding(
-                          padding: EdgeInsets.only(left: 5),
-                          child: Icon(Icons.lock_rounded, size: 12, color: AppColor.muted),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 5),
+                          child: Icon(Icons.lock_rounded, size: 12, color: Tint.muted(context)),
                         ),
                     ],
                   ),
@@ -632,13 +632,13 @@ class _DayRow extends StatelessWidget {
                 if (day.receivedPaise > 0)
                   Text(
                     '+${Fmt.moneyShort(day.receivedPaise, symbol: false)}',
-                    style: th.textTheme.labelSmall?.copyWith(color: AppColor.success),
+                    style: th.textTheme.labelSmall?.copyWith(color: Tint.onSuccess(context)),
                   )
                 else
                   Text('spent', style: th.textTheme.labelSmall),
               ],
             ),
-            const Icon(Icons.chevron_right_rounded, size: 18, color: AppColor.faint),
+            Icon(Icons.chevron_right_rounded, size: 18, color: Tint.faint(context)),
             // A visible button, not only a long-press: on a desktop there is no
             // long-press gesture to find, and "remove this day" has to be
             // reachable with a mouse.
@@ -648,7 +648,7 @@ class _DayRow extends StatelessWidget {
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
               onPressed: onMenu,
-              icon: const Icon(Icons.more_vert_rounded, size: 18, color: AppColor.muted),
+              icon: Icon(Icons.more_vert_rounded, size: 18, color: Tint.muted(context)),
             ),
           ],
         ),

@@ -206,7 +206,7 @@ class _LabourPageState extends State<LabourPage> {
                           label: 'Still owed',
                           value: Fmt.moneyShort((earned - paid).clamp(0, earned)),
                           valueSize: 16,
-                          valueColor: earned - paid > 0 ? AppColor.warning : AppColor.success,
+                          valueColor: earned - paid > 0 ? Tint.onWarning(context) : Tint.onSuccess(context),
                         ),
                       ],
                     ),
@@ -321,7 +321,7 @@ class _WorkerRow extends StatelessWidget {
               ),
               Text(
                 owed > 0 ? '${Fmt.moneyShort(owed, symbol: false)} due' : 'settled',
-                style: th.textTheme.labelSmall?.copyWith(color: owed > 0 ? AppColor.warning : AppColor.success),
+                style: th.textTheme.labelSmall?.copyWith(color: owed > 0 ? Tint.onWarning(context) : Tint.onSuccess(context)),
               ),
             ],
           ),

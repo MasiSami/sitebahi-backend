@@ -244,8 +244,8 @@ class WorkRatesSection extends StatelessWidget {
                   width: 34,
                   height: 34,
                   alignment: Alignment.center,
-                  decoration: BoxDecoration(color: AppColor.primaryTint, borderRadius: R.rInput),
-                  child: const Icon(Icons.add_rounded, size: 18, color: AppColor.primaryDark),
+                  decoration: BoxDecoration(color: Tint.primary(context), borderRadius: R.rInput),
+                  child: Icon(Icons.add_rounded, size: 18, color: Tint.onPrimary(context)),
                 ),
                 Gap.m,
                 Expanded(
@@ -255,7 +255,7 @@ class WorkRatesSection extends StatelessWidget {
                     maxLines: 2,
                   ),
                 ),
-                const Icon(Icons.chevron_right_rounded, size: 18, color: AppColor.faint),
+                Icon(Icons.chevron_right_rounded, size: 18, color: Tint.faint(context)),
               ],
             ),
           )
@@ -335,7 +335,7 @@ class _RateCard extends StatelessWidget {
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                     onPressed: () => rateMenu(context, rate, siteId: siteId, siteName: siteName, onPaid: onPaid),
-                    icon: const Icon(Icons.more_vert_rounded, size: 17, color: AppColor.muted),
+                    icon: Icon(Icons.more_vert_rounded, size: 17, color: Tint.muted(context)),
                   ),
                 ],
               ),
@@ -360,7 +360,7 @@ class _RateCard extends StatelessWidget {
                       children: [
                         Text(
                           Fmt.money(rate.ratePaise),
-                          style: th.textTheme.titleMedium?.copyWith(color: AppColor.primaryDark, height: 1.05),
+                          style: th.textTheme.titleMedium?.copyWith(color: Tint.onPrimary(context), height: 1.05),
                         ),
                         const SizedBox(width: 3),
                         Flexible(
@@ -401,7 +401,7 @@ class _RateCard extends StatelessWidget {
                 child: Text(
                   money,
                   style: th.textTheme.labelSmall?.copyWith(
-                    color: paid == 0 ? AppColor.faint : AppColor.success,
+                    color: paid == 0 ? Tint.faint(context) : Tint.onSuccess(context),
                     fontWeight: paid == 0 ? FontWeight.w400 : FontWeight.w600,
                   ),
                   maxLines: 1,
@@ -423,7 +423,8 @@ class _PayPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: AppColor.primary,
+        // White at 11.5px on the brand orange is 2.80:1; on primaryDeep, 5.18:1.
+        color: AppColor.primaryDeep,
         borderRadius: R.rChip,
         child: InkWell(
           borderRadius: R.rChip,

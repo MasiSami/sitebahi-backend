@@ -361,22 +361,22 @@ class _FormulaFormState extends State<_FormulaForm> {
         if (_error != null)
           Row(
             children: [
-              const Icon(Icons.error_outline_rounded, size: 16, color: AppColor.danger),
+              Icon(Icons.error_outline_rounded, size: 16, color: Tint.onDanger(context)),
               Gap.s,
-              Expanded(child: Text(_error!, style: th.textTheme.bodySmall?.copyWith(color: AppColor.danger))),
+              Expanded(child: Text(_error!, style: th.textTheme.bodySmall?.copyWith(color: Tint.onDanger(context)))),
             ],
           )
         else ...[
           Row(
             children: [
-              const Icon(Icons.check_circle_outline_rounded, size: 16, color: AppColor.success),
+              Icon(Icons.check_circle_outline_rounded, size: 16, color: Tint.onSuccess(context)),
               Gap.s,
               Expanded(
                 child: Text(
                   vars.isEmpty
                       ? 'Valid — a fixed value of ${Fmt.qty(sample ?? 0, max: 4)}'
                       : 'Valid — ${vars.length} input${vars.length == 1 ? '' : 's'}: ${vars.join(', ')}',
-                  style: th.textTheme.bodySmall?.copyWith(color: AppColor.success),
+                  style: th.textTheme.bodySmall?.copyWith(color: Tint.onSuccess(context)),
                 ),
               ),
             ],
@@ -546,9 +546,15 @@ class _FormulaRunPageState extends State<FormulaRunPage> {
           ],
         ),
         actions: [
-          IconButton(tooltip: 'Copy result', onPressed: v == null ? null : _copy, icon: const Icon(Icons.copy_rounded)),
+          IconButton(
+            tooltip: 'Copy result',
+            style: Tint.iconAction(context),
+            onPressed: v == null ? null : _copy,
+            icon: const Icon(Icons.copy_rounded),
+          ),
           IconButton(
             tooltip: 'Save to history',
+            style: Tint.iconAction(context),
             onPressed: v == null ? null : _save,
             icon: const Icon(Icons.bookmark_add_outlined),
           ),
@@ -616,19 +622,19 @@ class _FormulaRunPageState extends State<FormulaRunPage> {
                   ),
                 Gap.l,
                 SbCard(
-                  color: AppColor.primaryTint,
+                  color: Tint.primary(context),
                   borderColor: AppColor.primary.withValues(alpha: .3),
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('RESULT',
-                          style: th.textTheme.labelSmall?.copyWith(letterSpacing: 1.1, color: AppColor.primaryDark)),
+                          style: th.textTheme.labelSmall?.copyWith(letterSpacing: 1.1, color: Tint.onPrimary(context))),
                       const SizedBox(height: 3),
                       Text(
                         v == null ? '—' : '${Fmt.qty(v, max: 4)} ${widget.formula.unit ?? ''}'.trim(),
                         style: th.textTheme.headlineSmall?.copyWith(
-                          color: AppColor.primaryDark,
+                          color: Tint.onPrimary(context),
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),

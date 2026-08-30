@@ -134,7 +134,7 @@ class _RatePayFormState extends State<RatePayForm> {
             Gap.m,
             SbCard(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-              color: AppColor.primaryTint,
+              color: Tint.primary(context),
               borderColor: AppColor.primary.withValues(alpha: .22),
               child: Column(
                 children: [
@@ -145,14 +145,14 @@ class _RatePayFormState extends State<RatePayForm> {
                         child: StatTile(
                           label: 'Paid so far',
                           value: Fmt.money(widget.paidPaise),
-                          valueColor: widget.paidPaise > 0 ? AppColor.success : null,
+                          valueColor: widget.paidPaise > 0 ? Tint.onSuccess(context) : null,
                         ),
                       ),
                       Expanded(
                         child: StatTile(
                           label: 'Balance',
                           value: Fmt.money(_balance),
-                          valueColor: _balance == 0 ? AppColor.success : AppColor.warning,
+                          valueColor: _balance == 0 ? Tint.onSuccess(context) : Tint.onWarning(context),
                           align: CrossAxisAlignment.end,
                         ),
                       ),
@@ -204,11 +204,11 @@ class _RatePayFormState extends State<RatePayForm> {
             const SizedBox(height: 8),
             SbCard(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              color: AppColor.warningTint,
+              color: Tint.warning(context),
               borderColor: AppColor.warning.withValues(alpha: .3),
               child: Row(
                 children: [
-                  const Icon(Icons.info_outline_rounded, size: 15, color: AppColor.warning),
+                  Icon(Icons.info_outline_rounded, size: 15, color: Tint.onWarning(context)),
                   Gap.s,
                   Expanded(
                     child: Text(
@@ -271,12 +271,12 @@ class _RatePayFormState extends State<RatePayForm> {
           // so it is said plainly rather than left for the user to discover.
           Row(
             children: [
-              const Icon(Icons.info_outline_rounded, size: 14, color: AppColor.muted),
+              Icon(Icons.info_outline_rounded, size: 14, color: Tint.muted(context)),
               Gap.xs,
               Expanded(
                 child: Text(
                   'Saved into ${Fmt.dateShort(_dateKey)}\'s record, so it counts in the site total.',
-                  style: th.textTheme.labelSmall?.copyWith(color: AppColor.muted),
+                  style: th.textTheme.labelSmall?.copyWith(color: Tint.muted(context)),
                 ),
               ),
             ],
@@ -337,7 +337,7 @@ class _Head extends StatelessWidget {
               Text(rate.partyName, style: th.textTheme.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
               if (sub.isNotEmpty)
                 Text(sub,
-                    style: th.textTheme.labelSmall?.copyWith(color: AppColor.muted),
+                    style: th.textTheme.labelSmall?.copyWith(color: Tint.muted(context)),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis),
             ],

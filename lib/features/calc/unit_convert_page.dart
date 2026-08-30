@@ -186,12 +186,12 @@ class _UnitConvertPageState extends State<UnitConvertPage> {
                                     child: Text(
                                       '${_fmt(out)} ${tu.symbol}',
                                       style: th.textTheme.headlineSmall?.copyWith(
-                                        color: AppColor.primaryDark,
+                                        color: Tint.onPrimary(context),
                                         fontFeatures: const [FontFeature.tabularFigures()],
                                       ),
                                     ),
                                   ),
-                                  const Icon(Icons.copy_rounded, size: 16, color: AppColor.faint),
+                                  Icon(Icons.copy_rounded, size: 16, color: Tint.faint(context)),
                                 ],
                               ),
                               Text('${tu.label} • tap to copy', style: th.textTheme.labelSmall),
@@ -289,7 +289,7 @@ class _Row extends StatelessWidget {
               child: Text(
                 label,
                 style: th.textTheme.bodyMedium?.copyWith(
-                  color: highlight ? AppColor.primaryDark : th.colorScheme.onSurface,
+                  color: highlight ? Tint.onPrimary(context) : th.colorScheme.onSurface,
                   fontWeight: highlight ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),
@@ -300,7 +300,7 @@ class _Row extends StatelessWidget {
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
-                color: highlight ? AppColor.primaryDark : th.colorScheme.onSurface,
+                color: highlight ? Tint.onPrimary(context) : th.colorScheme.onSurface,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),

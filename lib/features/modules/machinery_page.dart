@@ -225,13 +225,13 @@ class _MachineRow extends StatelessWidget {
             height: 42,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: machine.active ? AppColor.primaryTint : th.colorScheme.surfaceContainerHighest,
+              color: machine.active ? Tint.primary(context) : th.colorScheme.surfaceContainerHighest,
               borderRadius: R.rInput,
             ),
             child: Icon(
               Icons.agriculture_rounded,
               size: 20,
-              color: machine.active ? AppColor.primaryDark : AppColor.muted,
+              color: machine.active ? Tint.onPrimary(context) : Tint.muted(context),
             ),
           ),
           Gap.m,
@@ -246,13 +246,13 @@ class _MachineRow extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                       decoration: BoxDecoration(
-                        color: machine.owned ? AppColor.successTint : AppColor.infoTint,
+                        color: machine.owned ? Tint.success(context) : Tint.info(context),
                         borderRadius: R.rChip,
                       ),
                       child: Text(
                         machine.owned ? 'own' : 'hired',
                         style: th.textTheme.labelSmall?.copyWith(
-                          color: machine.owned ? AppColor.success : AppColor.info,
+                          color: machine.owned ? Tint.onSuccess(context) : Tint.onInfo(context),
                         ),
                       ),
                     ),

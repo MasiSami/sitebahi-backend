@@ -370,7 +370,7 @@ class _WorkerRow extends StatelessWidget {
     return SbCard(
       onTap: onToggle,
       padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
-      color: present ? AppColor.successTint : null,
+      color: present ? Tint.success(context) : null,
       borderColor: present ? AppColor.success.withValues(alpha: .3) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -410,7 +410,7 @@ class _WorkerRow extends StatelessWidget {
                       Text(
                         present ? Fmt.money(wage) : '—',
                         style: th.textTheme.titleSmall?.copyWith(
-                          color: present ? AppColor.success : th.textTheme.bodySmall?.color,
+                          color: present ? Tint.onSuccess(context) : th.textTheme.bodySmall?.color,
                         ),
                       ),
                       Text(present ? 'tap to change rate' : 'absent', style: th.textTheme.labelSmall),
@@ -460,13 +460,14 @@ class _Check extends StatelessWidget {
         height: 34,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: present ? AppColor.success : Theme.of(context).colorScheme.surfaceContainerHighest,
+          // White on [AppColor.success] is 3.30:1; successDeep takes it to 4.55:1.
+          color: present ? AppColor.successDeep : Theme.of(context).colorScheme.surfaceContainerHighest,
           shape: BoxShape.circle,
         ),
         child: Icon(
           present ? Icons.check_rounded : Icons.remove_rounded,
           size: 18,
-          color: present ? Colors.white : AppColor.muted,
+          color: present ? Colors.white : Tint.muted(context),
         ),
       );
 }
@@ -489,9 +490,9 @@ class _Seg extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: selected ? AppColor.primary : th.colorScheme.surface,
+          color: selected ? AppColor.primaryDeep : th.colorScheme.surface,
           borderRadius: R.rInput,
-          border: Border.all(color: selected ? AppColor.primary : th.colorScheme.outline),
+          border: Border.all(color: selected ? AppColor.primaryDeep : th.colorScheme.outline),
         ),
         child: Text(
           label,
@@ -555,7 +556,7 @@ class _Bar extends StatelessWidget {
                     child: StatTile(
                       label: 'Wages for the day',
                       value: Fmt.money(wagePaise),
-                      valueColor: AppColor.success,
+                      valueColor: Tint.onSuccess(context),
                       align: CrossAxisAlignment.end,
                     ),
                   ),

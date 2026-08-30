@@ -188,7 +188,7 @@ class _RingCard extends StatelessWidget {
             // same colour and the same figure, which is label enough.
             centre: Text(
               head.reading,
-              style: th.textTheme.titleLarge?.copyWith(color: AppColor.primaryDark),
+              style: th.textTheme.titleLarge?.copyWith(color: Tint.onPrimary(context)),
             ),
           );
 

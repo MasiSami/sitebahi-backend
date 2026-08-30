@@ -182,7 +182,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
                           label: 'Low on stock',
                           value: '$low',
                           valueSize: 16,
-                          valueColor: low > 0 ? AppColor.danger : AppColor.success,
+                          valueColor: low > 0 ? Tint.onDanger(context) : Tint.onSuccess(context),
                         ),
                       ],
                     ),
@@ -263,13 +263,13 @@ class _MaterialRow extends StatelessWidget {
             height: 42,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: low ? AppColor.dangerTint : AppColor.primaryTint,
+              color: low ? Tint.danger(context) : Tint.primary(context),
               borderRadius: R.rInput,
             ),
             child: Icon(
               low ? Icons.warning_amber_rounded : Icons.inventory_2_outlined,
               size: 19,
-              color: low ? AppColor.danger : AppColor.primaryDark,
+              color: low ? AppColor.danger : Tint.onPrimary(context),
             ),
           ),
           Gap.m,
@@ -298,7 +298,7 @@ class _MaterialRow extends StatelessWidget {
             children: [
               Text(
                 '${Fmt.qty(item.stockQty)} ${item.unit}',
-                style: th.textTheme.titleSmall?.copyWith(color: low ? AppColor.danger : th.colorScheme.onSurface),
+                style: th.textTheme.titleSmall?.copyWith(color: low ? Tint.onDanger(context) : th.colorScheme.onSurface),
               ),
               Text(
                 item.stockValuePaise > 0 ? Fmt.moneyShort(item.stockValuePaise) : 'in stock',
@@ -336,7 +336,7 @@ class _TxnRow extends StatelessWidget {
               _ => Icons.tune_rounded,
             },
             size: 16,
-            color: inward ? AppColor.success : (type == 'out' ? AppColor.warning : AppColor.muted),
+            color: inward ? Tint.onSuccess(context) : (type == 'out' ? Tint.onWarning(context) : Tint.muted(context)),
           ),
           Gap.s,
           Expanded(

@@ -55,3 +55,16 @@ key.properties
 # A stray SDK download once landed here when sdkmanager was pointed at a
 # relative --sdk_root. It is 1.1 GB of tooling, not project source.
 /AndroidSdk/
+
+# A test run of the installer was once pointed at the project folder instead of
+# Program Files, so a whole copy of the built app landed beside its own source:
+# the exe, the Flutter runtime DLLs, the plugin DLLs, data\ and Inno Setup's
+# uninstaller. None of it is source, and a build never reads it — output goes to
+# build\. Ignored rather than deleted, because unins000.exe is what the Windows
+# "Installed apps" list points at; run it once to take that copy back out.
+/sitebahi.exe
+/unins000.exe
+/unins000.dat
+/native_assets.json
+/data/
+/*.dll

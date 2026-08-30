@@ -103,6 +103,7 @@ class _CalcHistoryPageState extends State<CalcHistoryPage> {
         actions: [
           IconButton(
             tooltip: 'Clear history',
+            style: Tint.iconAction(context),
             onPressed: _all.isEmpty ? null : _clear,
             icon: const Icon(Icons.delete_sweep_outlined),
           ),
@@ -199,8 +200,8 @@ class _HistoryRow extends StatelessWidget {
               width: 34,
               height: 34,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: AppColor.primaryTint, borderRadius: R.rInput),
-              child: Icon(calcGroupIcon(def?.group ?? ''), size: 17, color: AppColor.primaryDark),
+              decoration: BoxDecoration(color: Tint.primary(context), borderRadius: R.rInput),
+              child: Icon(calcGroupIcon(def?.group ?? ''), size: 17, color: Tint.onPrimary(context)),
             ),
             Gap.m,
             Expanded(
@@ -243,7 +244,7 @@ class _HistoryRow extends StatelessWidget {
                   icon: Icon(
                     entry.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
                     size: 17,
-                    color: entry.pinned ? AppColor.primary : AppColor.faint,
+                    color: entry.pinned ? Tint.onPrimary(context) : Tint.faint(context),
                   ),
                 ),
                 PopupMenuButton<String>(

@@ -91,10 +91,10 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
                           Container(
                             padding: const EdgeInsets.all(11),
                             margin: const EdgeInsets.only(bottom: 12),
-                            decoration: BoxDecoration(color: AppColor.infoTint, borderRadius: R.rInput),
+                            decoration: BoxDecoration(color: Tint.info(context), borderRadius: R.rInput),
                             child: Row(
                               children: [
-                                const Icon(Icons.info_outline_rounded, size: 16, color: AppColor.info),
+                                Icon(Icons.info_outline_rounded, size: 16, color: Tint.onInfo(context)),
                                 Gap.s,
                                 Expanded(
                                   child: Text(

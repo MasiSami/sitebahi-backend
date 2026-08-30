@@ -287,13 +287,13 @@ class _CalcTile extends StatelessWidget {
             height: 36,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: locked ? th.colorScheme.surfaceContainerHighest : AppColor.primaryTint,
+              color: locked ? th.colorScheme.surfaceContainerHighest : Tint.primary(context),
               borderRadius: R.rInput,
             ),
             child: Icon(
               calcGroupIcon(def.group),
               size: 18,
-              color: locked ? AppColor.faint : AppColor.primaryDark,
+              color: locked ? Tint.faint(context) : Tint.onPrimary(context),
             ),
           ),
           Gap.m,
@@ -321,7 +321,7 @@ class _CalcTile extends StatelessWidget {
             icon: Icon(
               favourite ? Icons.star_rounded : Icons.star_border_rounded,
               size: 19,
-              color: favourite ? AppColor.warning : AppColor.faint,
+              color: favourite ? Tint.onWarning(context) : Tint.faint(context),
             ),
           ),
         ],
