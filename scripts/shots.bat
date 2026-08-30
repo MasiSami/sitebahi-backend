@@ -77,9 +77,14 @@ REM Full path to find.exe on purpose. Started from a Git Bash shell, PATH puts
 REM Git's own GNU find first, and that one treats "/c /v" as directories to walk:
 REM the counts come out wrong and it prints a screenful of "Permission denied"
 REM from C:\$Recycle.Bin and the SQL Server folders on the way.
+REM
+REM Unquoted on purpose too. Inside for /f the whole pipeline is one string, and
+REM a leading quote makes cmd read it as a quoted program name — "'dir ... |
+REM "C:\WINDOWS\System32\find.exe" ...' is not recognized". %SystemRoot% has no
+REM space in it, so there is nothing to quote for.
 set "FIND=%SystemRoot%\System32\find.exe"
-for /f %%c in ('dir /b store\play\screenshots\*.png 2^>nul ^| "%FIND%" /c /v ""') do set "NPLAY=%%c"
-for /f %%c in ('dir /b store\appstore\screenshots\*.png 2^>nul ^| "%FIND%" /c /v ""') do set "NIOS=%%c"
+for /f %%c in ('dir /b store\play\screenshots\*.png 2^>nul ^| %FIND% /c /v ""') do set "NPLAY=%%c"
+for /f %%c in ('dir /b store\appstore\screenshots\*.png 2^>nul ^| %FIND% /c /v ""') do set "NIOS=%%c"
 echo   Play      %NPLAY% files  1080x2160  store\play\screenshots\
 echo   App Store %NIOS% files  1290x2796  store\appstore\screenshots\
 echo.
