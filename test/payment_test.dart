@@ -390,4 +390,86 @@ void main() {
       expect((await repo.entitlements(user)).isPro, isFalse);
     });
   });
+
+  /// The row that lets an abandoned gateway payment be found again.
+  ///
+  /// A payer can shut the browser, run the battery flat, or leave the phone on the
+  /// gateway's page for an hour. The reference written here is the only thing that
+  /// lets the next visit to checkout ask "was that one paid?" instead of starting a
+  /// second purchase — so it is written *before* the payer leaves, not after they
+  /// come back, and it survives everything except a completed purchase.
+  group('a gateway page is remembered', () {
+    test('the reference, the gateway and the method are all recorded', () async {
+      final user = await newUser();
+      final p = await startOneMonth(user);
+      expect(p.gatewayOrderId, isNull);
+
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_abc123', method: 'payment_page');
+      final again = await repo.payment(p.id);
+      expect(again!.gatewayOrderId, 'plink_abc123');
+      expect(again.gateway, 'auto_link');
+      expect(again.method, 'payment_page',
+          reason: 'a card payment reading "upi qr" in the buyer\'s own history is a support call');
+      expect(again.status, p.status, reason: 'attaching a page charges nothing');
+      expect(again.payablePaise, p.payablePaise);
+    });
+
+    test('a later reply cannot rewrite a purchase that is already done', () async {
+      final user = await newUser();
+      final p = await startOneMonth(user);
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_first');
+      await repo.confirmPayment(p.id, gatewayPaymentId: 'pay_real');
+
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_second', gateway: 'somewhere-else');
+
+      final done = await repo.payment(p.id);
+      expect(done!.status, 'success');
+      expect(done.gatewayOrderId, 'plink_first');
+      expect(done.gateway, isNot('somewhere-else'));
+      expect((await repo.entitlements(user)).isPro, isTrue);
+    });
+
+    test('the method is left alone unless one is given', () async {
+      final user = await newUser();
+      final p = await startOneMonth(user);
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_abc');
+      expect((await repo.payment(p.id))!.method, p.method);
+    });
+
+    test('being asked twice about the same page changes nothing', () async {
+      final user = await newUser();
+      final p = await startOneMonth(user);
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_abc');
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_abc');
+      expect((await repo.payment(p.id))!.gatewayOrderId, 'plink_abc');
+    });
+
+    // What the automatic route actually does when the endpoint says paid: the same
+    // confirmPayment the owner's activation code has always called, with the
+    // gateway's transaction id kept so a refund months later names the purchase.
+    test('confirming from a gateway answer grants Pro and keeps the payment id', () async {
+      final user = await newUser();
+      final p = await startOneMonth(user, months: 12);
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_abc', method: 'payment_page');
+
+      final r = await repo.confirmPayment(p.id,
+          gatewayPaymentId: 'pay_Nq8xLive', gatewaySignature: 'auto-verified');
+      expect(r.ok, isTrue, reason: r.message);
+
+      final done = await repo.payment(p.id);
+      expect(done!.status, 'success');
+      expect(done.gatewayPaymentId, 'pay_Nq8xLive');
+      expect((await repo.entitlements(user)).isPro, isTrue);
+      expect((await repo.subscription(user)).expiresAt, isNotNull);
+    });
+
+    test('no UTR is needed on the automatic route', () async {
+      final user = await newUser();
+      final p = await startOneMonth(user);
+      await repo.attachGatewayOrder(p.id, orderId: 'plink_abc');
+      expect((await repo.confirmPayment(p.id, gatewayPaymentId: 'pay_1')).ok, isTrue);
+      expect((await repo.payment(p.id))!.utr, isNull);
+      expect((await repo.entitlements(user)).isPro, isTrue);
+    });
+  });
 }
