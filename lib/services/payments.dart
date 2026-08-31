@@ -1,25 +1,33 @@
 /// Payment plumbing — UPI intents, QR payloads and the gateway seam.
 ///
-/// Two routes exist, both driven by [PaySetup] which is read from the `settings`
-/// table (Settings ▸ Payment Setup), never hard-coded into the binary:
+/// Two routes exist, and which of them a build has decides whether a purchase
+/// finishes by itself or waits for the owner:
 ///
-///  * **UPI direct** — money moves from the payer's UPI app straight into your
-///    bank account. No gateway, no commission, works with Google Pay, PhonePe,
-///    Paytm, any other UPI app, or a scanned QR. The payer types the 12-digit
-///    UTR afterwards and the payment sits at `pending_verification` until it is
-///    confirmed. Pro is never granted on the strength of "I opened the app".
-///  * **Razorpay** — needed for cards, net banking and automatic verification.
-///    Requires a key id + a server that can verify the signature. Until those
-///    exist, [RazorpayGateway.isConfigured] is false and the UI says so plainly
-///    instead of pretending to charge.
+///  * **Gateway checkout** ([AutoPayGateway]) — the owner's endpoint creates a
+///    hosted payment page, the payer pays on it by card, UPI, net banking or
+///    wallet, and the app then asks the endpoint whether that reference was
+///    paid. A signed "yes" is the only thing in the app that grants Pro without
+///    a human, because it is the only answer that comes from something that can
+///    actually see the money. Available in any build that has an events
+///    endpoint whose script has gateway keys; needs no rebuild to switch on.
+///  * **UPI direct** — money moves from the payer's UPI app straight into the
+///    owner's bank account. No gateway, no commission, works with Google Pay,
+///    PhonePe, Paytm, any other UPI app, or a scanned QR. Nothing but that bank
+///    learns it arrived, so the payer types the 12-digit UTR and the payment
+///    sits at `pending_verification` until the owner confirms it with an
+///    activation code. Pro is never granted on the strength of "I opened the
+///    app". This is the fallback, and it is always on screen.
+///
+/// Everything about the destination comes from [PaySetup], which is fixed when
+/// the binary is built and cannot be edited from any screen.
 ///
 /// ### About the payee name
 /// UPI apps display the name the *bank* has registered against the VPA. The `pn`
 /// parameter below is a request, not a guarantee — most apps overwrite it. So a
 /// personal VPA will usually show the account holder's own name. The only
 /// reliable ways to show a business name instead are a merchant VPA from your
-/// bank (`yourbusiness@hdfcbank`) or a gateway checkout. That trade-off is
-/// stated on the Payment Setup screen rather than hidden here.
+/// bank (`yourbusiness@hdfcbank`) or a gateway checkout, which is one more
+/// reason [AutoPayGateway] exists.
 library;
 
 import 'dart:io' show Platform;
@@ -29,14 +37,17 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config.dart';
 import '../core/models.dart';
-import '../data/account_repo.dart';
+import 'events_api.dart' show EventsApiError;
+import 'pay_gateway.dart';
 
 // ActivationCode used to live here and is still reached through this import by
 // every screen. It moved to its own file so `tool/mint_activation_code.dart` can
 // import it under plain `dart run`, which this library — with url_launcher and
 // flutter/foundation in it — cannot be.
 export 'activation.dart';
-
+// Re-exported so a screen importing payments.dart gets the whole vocabulary of a
+// purchase, gateway states included, from one import.
+export 'pay_gateway.dart' show PayGateway, PayLink, PayLinkState, PayLinkStatus;
 /// Which UPI app to hand the intent to. `any` uses the generic `upi://` scheme
 /// and lets the OS show the chooser.
 enum UpiApp {
@@ -61,12 +72,18 @@ class PayMethod {
   static const netbanking = 'netbanking';
   static const couponFull = 'coupon_full';
 
+  /// Not offered as a choice — it is what a row becomes once a gateway page has
+  /// been opened for it. The payer picks card or UPI on the gateway's own page, so
+  /// this app never learns which, and claiming either would be a guess.
+  static const paymentPage = 'payment_page';
+
   static String label(String m) => switch (m) {
         upiIntent => 'UPI app',
         upiQr => 'Scan QR',
         card => 'Card',
         netbanking => 'Net banking',
         couponFull => 'Coupon (100%)',
+        paymentPage => 'Payment page',
         _ => m,
       };
 }
@@ -262,34 +279,91 @@ class PayPageGateway {
 }
 
 // ---------------------------------------------------------------------------
-// Razorpay
+// Gateway checkout — the route that activates Pro by itself
 // ---------------------------------------------------------------------------
 
-/// Cards and net banking need a gateway. This class exists so the rest of the
-/// app can be written against it today; it reports itself unconfigured until a
-/// key id and a verification endpoint are supplied, and it never fakes a
-/// success. Wiring it up means adding the `razorpay_flutter` plugin and calling
-/// [AccountRepo.confirmPayment] from the verified webhook — nothing else in the
-/// app changes.
+/// Opens a payment page created by the owner's own endpoint, and can then be
+/// asked whether it was paid.
 ///
-/// For an in-app card form this is still the route. For cards *today*, with no
-/// server and on every platform, use [PayPageGateway] instead.
-class RazorpayGateway {
-  final PaySetup setup;
-  const RazorpayGateway(this.setup);
+/// This is the only route on which Pro turns on without a human. The endpoint
+/// holds the gateway's key secret and answers a signed yes-or-no about one
+/// reference; see the library doc of `pay_gateway.dart` for why the secret is
+/// there and not here, and why the amount is recomputed there too.
+///
+/// It replaces the old placeholder that reported itself permanently
+/// unconfigured. That class existed so the rest of the app could be written
+/// against something; this one actually charges.
+///
+/// It also, incidentally, fixes the one complaint UPI could never answer. A
+/// `upi://` link carries a payee name, and every UPI app throws it away and
+/// shows the name the *bank* has on the account instead — no app can change
+/// that. A gateway page shows the name registered with the gateway.
+class AutoPayGateway {
+  const AutoPayGateway();
 
-  String get name => 'Razorpay';
-  bool get isConfigured => setup.hasRazorpay;
+  String get name => 'Card / UPI / net banking';
 
-  static const unavailableMessage = PayPageGateway.unavailableMessage;
+  /// True when this build has an endpoint that could take a payment. Whether the
+  /// owner has actually connected a gateway to it is only knowable by asking,
+  /// which is why a refusal comes back as [PayLinkState.unsupported] rather than
+  /// being predicted here.
+  bool get isConfigured => PayGateway.isConfigured;
 
-  Future<PayLaunch> open({required PaymentRecord payment}) async {
-    if (!isConfigured) return const PayLaunch.failed(unavailableMessage);
-    // Deliberately not implemented against a live key that does not exist yet:
-    // returning a fake success here would grant Pro without money moving.
-    return const PayLaunch.failed(
-        'Razorpay checkout is not enabled in this build. Pay by UPI or QR instead.');
+  /// Creates the page for [payment] and hands it to the system browser.
+  ///
+  /// Returns the link as well as the launch result so the caller can store the
+  /// gateway's id on the row and, if the browser refused to open, show the payer
+  /// a URL they can copy rather than a dead end.
+  Future<({PayLaunch launch, PayLink? link})> open({
+    required PaymentRecord payment,
+    String? email,
+    String? name,
+  }) async {
+    if (!isConfigured) {
+      return (launch: const PayLaunch.failed(PayGateway.notConfiguredMessage), link: null);
+    }
+    // A ₹0 payable never reaches here — startPayment activates a full-discount
+    // coupon on the spot and this screen is not shown — but a gateway call for
+    // nothing would be refused by the gateway anyway, and the refusal would read
+    // as a failed purchase.
+    if (payment.payablePaise <= 0) {
+      return (launch: const PayLaunch.failed('There is nothing to pay.'), link: null);
+    }
+    final PayLink link;
+    try {
+      link = await PayGateway.createLink(
+        reference: payment.id,
+        accountId: payment.userId,
+        months: payment.months,
+        payablePaise: payment.payablePaise,
+        coupon: payment.couponCode,
+        email: email,
+        name: name,
+      );
+    } on EventsApiError catch (e) {
+      return (launch: PayLaunch.failed(e.message), link: null);
+    }
+    final u = Uri.parse(link.url);
+    try {
+      final ok = await launchUrl(u, mode: LaunchMode.externalApplication);
+      return (
+        launch: ok
+            ? PayLaunch.opened(u)
+            : PayLaunch.failed('The payment page did not open. Copy this address into a browser: ${link.url}', uri: u),
+        link: link,
+      );
+    } on Object catch (_) {
+      // The link is real and was created — the payer can still finish in any
+      // browser, so the address is part of the message rather than lost.
+      return (
+        launch: PayLaunch.failed('No browser opened. Copy this address: ${link.url}', uri: u),
+        link: link,
+      );
+    }
   }
+
+  /// Asks the endpoint whether that payment arrived. Never throws.
+  Future<PayLinkStatus> check(String reference) => PayGateway.status(reference);
 }
 
 // ---------------------------------------------------------------------------
@@ -300,20 +374,23 @@ class Payments {
   const Payments(this.setup);
 
   UpiDirectGateway get upi => UpiDirectGateway(setup);
-  RazorpayGateway get razorpay => RazorpayGateway(setup);
+  AutoPayGateway get auto => const AutoPayGateway();
   PayPageGateway get payPage => PayPageGateway(setup);
 
   /// Methods this install can actually complete right now.
   ///
   /// "Can actually complete" is the whole point of this list: an option that
-  /// cannot possibly succeed must not be offered. A hosted payment page works on
-  /// every platform, so it — not the Razorpay key — is what enables card here.
+  /// cannot possibly succeed must not be offered. Card and net banking need
+  /// either an endpoint that can create a payment page ([AutoPayGateway] — the
+  /// route that also activates Pro by itself) or a hosted page URL compiled in.
   List<String> availableMethods() => [
         if (setup.hasVpa && PaySetup.canLaunchUpiApp) PayMethod.upiIntent,
         if (setup.hasVpa) PayMethod.upiQr,
-        if (setup.hasPayPage || setup.hasRazorpay) PayMethod.card,
-        if (setup.hasPayPage || setup.hasRazorpay) PayMethod.netbanking,
+        if (_canTakeCards) PayMethod.card,
+        if (_canTakeCards) PayMethod.netbanking,
       ];
+
+  bool get _canTakeCards => PayGateway.isConfigured || setup.hasPayPage;
 
   /// Why a method is unavailable — shown next to the disabled option so the
   /// user is never left guessing.
@@ -324,7 +401,7 @@ class Payments {
               'it is the same payment to the same account.',
         PayMethod.upiQr when !setup.hasVpa => 'No UPI id in this build.',
         PayMethod.card || PayMethod.netbanking =>
-          (setup.hasPayPage || setup.hasRazorpay) ? null : PayPageGateway.unavailableMessage,
+          _canTakeCards ? null : PayPageGateway.unavailableMessage,
         _ => null,
       };
 

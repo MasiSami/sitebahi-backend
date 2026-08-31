@@ -114,7 +114,7 @@ class HttpEventSink implements CloudSink {
       ...endpoint.queryParameters,
       'sig': eventSignature(body),
     });
-    await _post(signed, body, timeout: timeout);
+    await httpPostText(signed, body, timeout: timeout, signature: eventSignature(body));
   }
 }
 
@@ -142,7 +142,7 @@ class EventsApi {
       'key': ownerKey,
       'limit': '$limit',
     });
-    final text = await _get(uri, timeout: timeout);
+    final text = await httpGetText(uri, timeout: timeout);
     return parseEvents(text);
   }
 
@@ -234,7 +234,23 @@ String eventSignature(String body) {
   return Hmac(sha256, key).convert(utf8.encode('event-v1|$body')).toString();
 }
 
-Future<void> _post(Uri uri, String body, {required Duration timeout}) async {
+/// POSTs [body] as JSON and returns whatever came back.
+///
+/// Public, and returning the body rather than nothing, because two callers need
+/// it: the event sink (which ignores the answer and only cares that it was a
+/// 2xx) and `pay_gateway.dart` (which reads a payment link out of it). The Apps
+/// Script quirks below are the reason this is not written twice.
+///
+/// [signature] goes in the `x-sitebahi-signature` header. The caller supplies it
+/// rather than this function computing one, because the prefix differs per
+/// purpose — `event-v1|` for an event, `pay-v1|` for a payment request — and a
+/// signature over the wrong domain must not verify.
+Future<String> httpPostText(
+  Uri uri,
+  String body, {
+  required Duration timeout,
+  String? signature,
+}) async {
   final client = HttpClient()..connectionTimeout = timeout;
   try {
     // Apps Script answers a POST with a 302 to a googleusercontent.com URL that
@@ -244,13 +260,14 @@ Future<void> _post(Uri uri, String body, {required Duration timeout}) async {
     req.followRedirects = true;
     req.maxRedirects = 5;
     req.headers.contentType = ContentType.json;
-    req.headers.set('x-sitebahi-signature', eventSignature(body));
+    if (signature != null) req.headers.set('x-sitebahi-signature', signature);
     req.write(body);
     final res = await req.close().timeout(timeout);
     final text = await utf8.decoder.bind(res).join().timeout(timeout);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw EventsApiError('The endpoint answered ${res.statusCode}. ${_short(text)}');
     }
+    return text;
   } on EventsApiError {
     rethrow;
   } on TimeoutException {
@@ -266,7 +283,7 @@ Future<void> _post(Uri uri, String body, {required Duration timeout}) async {
   }
 }
 
-Future<String> _get(Uri uri, {required Duration timeout}) async {
+Future<String> httpGetText(Uri uri, {required Duration timeout}) async {
   final client = HttpClient()..connectionTimeout = timeout;
   try {
     final req = await client.getUrl(uri).timeout(timeout);

@@ -1195,6 +1195,38 @@ class AccountRepo {
     return (ok: true, message: 'UTR recorded.');
   }
 
+  /// Remembers which gateway page was opened for a payment.
+  ///
+  /// Written before the payer leaves for the browser, not after they come back,
+  /// because coming back is the part that is not guaranteed: a phone can run out
+  /// of battery on the gateway's page. With the reference stored, the next visit
+  /// to checkout can ask the endpoint about it instead of starting again — and if
+  /// the buyer ever asks for a refund, the row names the transaction to refund.
+  ///
+  /// Deliberately refuses to touch a row that is already `success`. A late reply
+  /// about an older attempt must not rewrite a completed purchase.
+  Future<void> attachGatewayOrder(
+    String paymentId, {
+    required String orderId,
+    String gateway = 'auto_link',
+    String? method,
+  }) async {
+    await _d.update(
+      'payments',
+      {
+        'gateway_order_id': orderId,
+        'gateway': gateway,
+        // The row was created as a UPI attempt, because that is what checkout can
+        // offer before it knows whether the endpoint will produce a page. Once one
+        // exists, the row has to say so — a purchase paid by card that reads "upi
+        // qr" in the buyer's own history is a support question waiting to happen.
+        if (method != null) 'method': method,
+      },
+      where: 'id = ? AND status != ?',
+      whereArgs: [paymentId, 'success'],
+    );
+  }
+
   /// The single place Pro is granted for a paid transaction. Idempotent.
   Future<({bool ok, String message})> confirmPayment(
     String paymentId, {

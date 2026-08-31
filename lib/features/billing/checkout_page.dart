@@ -1,25 +1,41 @@
 /// Checkout — the screen where money actually moves.
 ///
-/// The flow, and why each step exists:
+/// There are two ways off this screen, and the difference between them is who
+/// has to do something next.
+///
+/// **The automatic one, when the build has an endpoint with a gateway behind it.**
 ///
 ///  1. `startPayment` writes a `payments` row keyed by a deterministic
 ///     idempotency key, so a double tap re-uses the row instead of buying twice.
-///  2. The payer scans the QR — or copies the UPI id and pastes it into their own
+///  2. "Pay now" asks the owner's endpoint for a hosted payment page for that
+///     row and opens it in the browser. The endpoint recomputes the price
+///     itself, so a patched app cannot ask for a cheaper one.
+///  3. The payer pays — card, UPI, net banking, wallet, whatever the gateway
+///     offers. Nothing about the card comes anywhere near this app.
+///  4. This screen polls the endpoint, which asks the gateway. On a **signed**
+///     `paid`, `confirmPayment` runs and Pro is on. Nobody typed anything, and
+///     the sale appears on the owner's Master admin screen by itself.
+///
+/// **The manual one, which is always underneath and is the only one when there
+/// is no endpoint.**
+///
+///  1. The payer scans the QR — or copies the UPI id and pastes it into their own
 ///     UPI app. Money goes straight into the owner's bank account.
-///  3. The payer types the 12-digit UTR. The row becomes
+///  2. The payer types the 12-digit UTR. The row becomes
 ///     `pending_verification` — **Pro is not granted here**. Opening a payment
 ///     app proves nothing.
-///  4. The owner checks their bank statement and sends back an activation code.
+///  3. The owner checks their bank statement and sends back an activation code.
 ///     Entering it calls `confirmPayment`, which is the single place a paid
 ///     transaction grants Pro, and is idempotent.
 ///
-/// UPI is the only route on this screen: one account, reached either by handing
-/// the payment to an installed UPI app or by scanning the QR. There is no card
-/// option, because a card needs a gateway that this build has no key for, and
-/// offering a button that cannot possibly charge is worse than not offering it.
+/// Why both, rather than replacing one with the other: a UPI transfer into a
+/// personal account notifies nobody but that bank, so the manual path is the only
+/// one that can work with no gateway — and it is also the one that still works
+/// when a payer pays by QR out of habit, or when the endpoint is unreachable.
+/// Neither route is ever hidden from the other's failure.
 ///
-/// Which of the two UPI routes appears is decided by [Payments.availableMethods],
-/// not by this file guessing:
+/// Which UPI route appears is decided by [Payments.availableMethods], not by this
+/// file guessing:
 ///
 ///   * Phone — "Pay with a UPI app" comes first. The deep link carries the payee
 ///     *and the amount*, so the payer confirms rather than types. Copy-and-paste
@@ -30,6 +46,8 @@
 ///     telling a Windows user to paste the id into "your UPI app" describes
 ///     something that is not on the machine in front of them.
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -54,7 +72,7 @@ class CheckoutPage extends StatefulWidget {
   State<CheckoutPage> createState() => _CheckoutPageState();
 }
 
-class _CheckoutPageState extends State<CheckoutPage> {
+class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver {
   final _utr = TextEditingController();
   final _code = TextEditingController();
 
@@ -62,6 +80,27 @@ class _CheckoutPageState extends State<CheckoutPage> {
   PaymentRecord? _payment;
   String? _error;
   bool _busy = false;
+
+  /// The gateway page that was opened, once it has been. Its presence is what
+  /// says "this purchase is being watched" — it survives the payer switching
+  /// away, which a bool named `_waiting` would not have made obvious.
+  PayLink? _link;
+
+  /// The repeating ask. Non-null only while a gateway payment is outstanding.
+  Timer? _poll;
+  int _polls = 0;
+  bool _checking = false;
+
+  /// What the gateway route has to say, in a sentence a payer can act on. Kept
+  /// apart from [_error] because "still waiting" is not an error and must not be
+  /// painted red.
+  String? _autoNote;
+
+  /// Ten minutes at four seconds. Long enough for a bank's OTP page on a bad
+  /// connection, short enough that an abandoned tab stops asking. Nothing is lost
+  /// when it stops: "Check now" is still there, and so is the UTR box.
+  static const _maxPolls = 150;
+  static const _pollEvery = Duration(seconds: 4);
 
   /// Set once the payer says they have paid, so the UTR box appears at the
   /// right moment instead of cluttering the first screen.
@@ -73,14 +112,26 @@ class _CheckoutPageState extends State<CheckoutPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _init();
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _utr.dispose();
     _code.dispose();
     super.dispose();
+  }
+
+  /// Coming back from the browser is the moment the answer is most likely to have
+  /// changed, so it is asked for immediately rather than waiting up to four
+  /// seconds for the timer. On Windows the timer is what does the work, because
+  /// an external browser does not necessarily take the app out of `resumed`.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _link != null) _checkNow(byHand: false);
   }
 
   Future<void> _init() async {
@@ -91,7 +142,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
     // be drawn. Creating it here rather than behind a button is safe: the id is
     // derived from account + months + coupon, so coming back to this screen
     // re-uses the same row instead of stacking up abandoned ones.
-    if (setup.hasVpa) await _ensurePayment();
+    if (setup.hasVpa || Payments(setup).auto.isConfigured) {
+      final p = await _ensurePayment();
+      // A payment that was left on a gateway page — battery died, tab closed —
+      // is asked about the moment the screen opens again. Without this the buyer
+      // would have to pay a second time to find out they had already paid.
+      if (p != null && p.gatewayOrderId != null && p.status != 'success') {
+        setState(() {
+          _link = PayLink(url: '', id: p.gatewayOrderId!, paise: p.payablePaise);
+          _autoNote = 'Checking an earlier payment attempt…';
+        });
+        _startPolling();
+        await _checkNow(byHand: false);
+      }
+    }
   }
 
   // ---- step 1: create (or re-use) the payment row -------------------------
@@ -123,6 +187,131 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   // ---- step 2: the payer sends the money ----------------------------------
+
+  /// The automatic route: a gateway page, then a signed answer about it.
+  Future<void> _payAutomatically() async {
+    final p = await _ensurePayment();
+    if (p == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _autoNote = null;
+    });
+    final r = await const AutoPayGateway().open(
+      payment: p,
+      email: app.user?.email,
+      name: app.user?.name,
+    );
+    if (!mounted) return;
+
+    // The link id is stored even when the browser refused to open, because the
+    // page exists at the gateway either way and the payer may finish it by
+    // pasting the address. Losing the reference would orphan a real payment.
+    final link = r.link;
+    if (link != null) {
+      await app.accounts.attachGatewayOrder(p.id, orderId: link.id, method: PayMethod.paymentPage);
+      final fresh = await app.accounts.payment(p.id);
+      if (!mounted) return;
+      if (fresh != null) _payment = fresh;
+    }
+
+    setState(() {
+      _busy = false;
+      _link = link;
+      _error = r.launch.opened ? null : r.launch.error;
+      _autoNote = r.launch.opened
+          ? 'Waiting for the payment. Finish it in the page that just opened — '
+              'Pro switches on here by itself, you do not have to type anything.'
+          : null;
+    });
+    if (r.launch.opened) _startPolling();
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _polls = 0;
+    _poll = Timer.periodic(_pollEvery, (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (++_polls > _maxPolls) {
+        t.cancel();
+        setState(() => _autoNote = 'Stopped checking after ten minutes. If you have '
+            'paid, tap "Check now" — nothing is lost.');
+        return;
+      }
+      _checkNow(byHand: false);
+    });
+  }
+
+  /// Asks the endpoint once. [byHand] only changes what is said afterwards: a
+  /// payer who pressed a button is owed an answer even when the answer is "not
+  /// yet", while the timer must not put a message on screen every four seconds.
+  Future<void> _checkNow({required bool byHand}) async {
+    final p = _payment;
+    if (p == null || _checking) return;
+    if (p.status == 'success') return;
+    _checking = true;
+    if (byHand && mounted) setState(() => _busy = true);
+    final st = await const AutoPayGateway().check(p.id);
+    _checking = false;
+    if (!mounted) return;
+
+    if (st.isPaid) {
+      _poll?.cancel();
+      // The one call that grants Pro. `confirmPayment` is idempotent, so a timer
+      // tick that overlaps a manual check cannot activate twice or double-count
+      // the sale in the owner's totals.
+      final r = await app.accounts.confirmPayment(
+        p.id,
+        gatewayPaymentId: st.gatewayPaymentId,
+        gatewaySignature: 'auto-verified',
+      );
+      await app.refreshEntitlements();
+      if (!mounted) return;
+      setState(() => _busy = false);
+      if (r.ok) {
+        showSnack(context, 'Payment received — Pro is on.');
+        Navigator.pop(context, true);
+      } else {
+        setState(() => _error = r.message);
+      }
+      return;
+    }
+
+    setState(() {
+      _busy = false;
+      switch (st.state) {
+        case PayLinkState.pending:
+          if (byHand) {
+            _autoNote = st.message ??
+                'Not received yet. If you have just paid, give it a few seconds and '
+                    'check again.';
+          }
+        case PayLinkState.cancelled:
+        case PayLinkState.expired:
+          _poll?.cancel();
+          _autoNote = null;
+          _error = st.state == PayLinkState.cancelled
+              ? 'That payment was cancelled, so nothing was charged. Tap "Pay now" '
+                  'to try again, or use the QR below.'
+              : 'That payment page expired. Tap "Pay now" for a fresh one.';
+          _link = null;
+        case PayLinkState.unsigned:
+        case PayLinkState.unsupported:
+          // Both mean the automatic route cannot finish this purchase. The UTR
+          // box is opened rather than merely offered, because the payer may have
+          // already paid and the reference is now the only way through.
+          _poll?.cancel();
+          _autoNote = null;
+          _error = st.message;
+          _claimedPaid = true;
+        case PayLinkState.paid:
+          break; // handled above
+      }
+    });
+  }
 
   Future<void> _copyVpa() async {
     await Clipboard.setData(ClipboardData(text: _setup!.vpa));
@@ -249,18 +438,25 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final ok = await confirm(
       context,
       title: 'Leave this payment?',
-      message: 'If you have already paid, keep the UTR safe — you can enter it '
-          'again from Plans ▸ Payment history.',
+      message: _link != null
+          ? 'If you have already paid, nothing is lost — come back from Plans ▸ '
+              'Payment history and this screen will check again.'
+          : 'If you have already paid, keep the UTR safe — you can enter it '
+              'again from Plans ▸ Payment history.',
       yes: 'Leave',
       no: 'Stay',
     );
-    if (ok && mounted) Navigator.pop(context, false);
+    if (ok && mounted) {
+      _poll?.cancel();
+      Navigator.pop(context, false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final setup = _setup;
     final th = Theme.of(context);
+    final autoOn = setup != null && Payments(setup).auto.isConfigured;
 
     return Scaffold(
       appBar: AppBar(
@@ -281,8 +477,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
                       _AmountCard(quote: quote),
                       Gap.l,
 
+                      if (autoOn) ...[
+                        _autoBlock(),
+                        if (setup.hasVpa) ...[
+                          Gap.l,
+                          const _OrDivider(),
+                          Gap.l,
+                        ],
+                      ],
+
                       if (!setup.hasVpa)
-                        _NotSetUp(th: th)
+                        // Only a real dead end when there is no gateway either.
+                        // With one, this build can take money perfectly well
+                        // without a UPI id and saying otherwise would be wrong.
+                        if (!autoOn) _NotSetUp(th: th) else const SizedBox.shrink()
                       else ...[
                         if (Payments(setup).availableMethods().contains(PayMethod.upiIntent)) ...[
                           const SectionTitle(
@@ -318,7 +526,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                         _Note(text: _error!, tone: AppColor.danger, icon: Icons.error_outline_rounded),
                       ],
 
-                      if (setup.hasVpa) ...[
+                      if (setup.hasVpa || autoOn) ...[
                         Gap.xl,
                         const Divider(height: 1),
                         Gap.l,
@@ -333,6 +541,77 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   // ---- blocks -------------------------------------------------------------
+
+  /// The automatic route. One button before, a waiting card after.
+  Widget _autoBlock() {
+    final waiting = _link != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          waiting ? 'Waiting for your payment' : 'Pay now — Pro turns on by itself',
+          subtitle: waiting
+              ? 'This screen is checking with the payment provider. Leave it open.'
+              : 'Card, UPI, net banking or wallet on a secure payment page. '
+                  'Nothing to type afterwards and no waiting for anybody.',
+          icon: waiting ? Icons.hourglass_top_rounded : Icons.bolt_rounded,
+          padding: const EdgeInsets.only(bottom: 10),
+        ),
+        if (!waiting)
+          FilledButton.icon(
+            onPressed: _busy ? null : _payAutomatically,
+            icon: const Icon(Icons.lock_rounded, size: 18),
+            label: Text('Pay ${Fmt.money(quote.payablePaise)} now'),
+          )
+        else
+          SbCard(
+            padding: const EdgeInsets.fromLTRB(15, 14, 15, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const SizedBox(
+                        width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    Gap.m,
+                    Expanded(
+                      child: Text(
+                        _autoNote ?? 'Checking every few seconds…',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+                Gap.m,
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : () => _checkNow(byHand: true),
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Check now'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : _payAutomatically,
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: const Text('Open again'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        if (!waiting && _autoNote != null) ...[
+          Gap.s,
+          _Note(text: _autoNote!, tone: AppColor.info, icon: Icons.info_outline_rounded),
+        ],
+      ],
+    );
+  }
 
   Widget _qr(PaySetup setup) {
     final th = Theme.of(context);

@@ -5,6 +5,11 @@ signs up, signs in, starts the trial, says they have paid, or gets Pro turned on
 a row appears. You read it in the Sheets app on your phone, or on the **Master
 admin** screen inside SITEBAHI itself.
 
+**And, if you want it,** the same script can take the money too, and switch Pro on
+by itself the moment a payment clears — no bank statement to check, no code to
+send back. That part is optional and it is **Part 4**; it needs a Razorpay account
+and nothing else. Parts 1 to 3 are free and need only a Gmail address.
+
 **What it costs.** Nothing. No credit card, no Firebase project, no server, no
 monthly bill. Google Apps Script and Google Sheets are both free on an ordinary
 Gmail account, and this uses well under the free limits — the quota is 20,000
@@ -56,6 +61,11 @@ on, and you still get the four numbers a publisher needs.
    If you leave `SHARED_SECRET` unset the script accepts events without checking
    the signature. That is fine while you are testing. Set it before you hand the
    app to anybody, or the endpoint will accept anything that finds the URL.
+
+   Two further properties — `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` — turn on
+   **automatic Pro activation**, where a buyer pays and Pro switches itself on
+   without you being involved at all. They are optional and they come later, in
+   Part 4. Everything below works without them.
 
 5. Click **Deploy ▸ New deployment**. Click the **gear** next to "Select type"
    and choose **Web app**. Then:
@@ -164,6 +174,13 @@ so nothing is ever lost to a column this script does not know about yet.
 
 ## When somebody says they have paid
 
+This is the path for money that arrived **by UPI, straight into your bank
+account** — a scanned QR, or a UPI app. It is the path every build has always had,
+and it needs you for one reason only: a transfer into a personal VPA is announced
+to exactly one party, your own bank. No app can ask a bank whether ₹3,999 came in
+from a particular person, so somebody has to look. If you would rather nobody had
+to, that is Part 4.
+
 1. A `Says paid` row appears — amber, because it is the one event that asks you to
    do something. It carries the amount and the UTR the buyer typed.
 2. Check your bank or UPI app for that UTR. Only that.
@@ -178,6 +195,96 @@ so nothing is ever lost to a column this script does not know about yet.
 Nothing about that flow needs this backend — it worked offline before and still
 does. The backend is what lets you see the claim without the customer having to
 tell you twice.
+
+---
+
+## Part 4 — Pro that switches itself on (optional)
+
+Everything else in this document is automatic already. A signup, a login, a trial
+start and an account deletion all reach the sheet by themselves, and always have.
+**Payment was the one exception**, for the reason in the section above: your bank
+is the only party that learns a UPI transfer happened.
+
+A payment gateway is the piece that changes that, because it will answer the
+question. With the two properties below set, a purchase runs like this and you do
+nothing at all:
+
+1. The buyer picks a plan and taps **Pay ₹… now**.
+2. The app asks your script for a payment page for that exact purchase. Your
+   script works the price out itself, asks Razorpay for a page, and hands back the
+   address. (It computes the price rather than trusting the app: a tampered build
+   asking for a ₹1 link for a year gets a refusal, not a cheap year.)
+3. The buyer pays on Razorpay's own page — card, UPI, net banking or wallet. No
+   card number touches your app.
+4. The app asks your script "was that reference paid?" every four seconds, and
+   again whenever the buyer comes back to it. Your script asks Razorpay, and
+   **signs** its answer.
+5. On a signed `paid`, Pro turns on, and a `Paid` row and a `Pro on` row appear in
+   your sheet — same rows you would have seen after minting a code by hand.
+
+### Setting it up
+
+1. Open **[dashboard.razorpay.com](https://dashboard.razorpay.com)** and sign up.
+   Activating a live account needs **PAN and a bank account** — the same KYC any
+   gateway requires. You can do all of the below in **Test mode** first with test
+   keys; test keys create real pages that take fake cards, and the app cannot tell
+   the difference, so the whole flow is checkable before any real money moves.
+2. **Account & Settings ▸ API keys ▸ Generate key.** You get a **Key Id**
+   (`rzp_live_…` or `rzp_test_…`) and a **Key Secret**, shown once.
+3. Back in your Apps Script project: **gear icon ▸ Script Properties ▸ Add script
+   property**, twice:
+
+   | Property | Value |
+   | --- | --- |
+   | `RAZORPAY_KEY_ID` | The Key Id from step 2. |
+   | `RAZORPAY_KEY_SECRET` | The Key Secret from step 2. |
+
+   Then **Save script properties**. That is the whole setup. Properties apply the
+   moment you save them — no new deployment, and **no app rebuild**. Copies of the
+   app already on people's phones start activating automatically.
+
+4. Optional: `MONTHLY_PAISE`, the price of one month in paise (default `399900`,
+   i.e. ₹3,999). Set it only if you change the price in the app, so the two cannot
+   drift apart and start refusing each other's figures.
+
+### `SHARED_SECRET` stops being optional here
+
+For events, an unset `SHARED_SECRET` only means signatures are not checked. For
+automatic activation it is load-bearing: the script signs its "yes, that was
+paid" with it, and **the app refuses to switch Pro on from an unsigned answer**.
+That is deliberate — an unsigned `paid` is a sentence anything on the network
+could have written, and it is not worth a paid tier.
+
+So if the secret is missing, a buyer who pays gets told the payment went through
+but could not be proved, and is asked to send you the reference. Their money is
+fine; the automation simply is not. Set the property and it works.
+
+### What it costs, and what it does not
+
+- Razorpay keeps roughly **2% + GST** of each payment. UPI-direct keeps 100%, and
+  stays on the checkout screen underneath — nothing is removed.
+- The Key Secret can issue refunds and read every transaction on your account.
+  That is exactly why it lives in your script's properties, which only your Google
+  account can see, and **never inside the app**. Anyone can take an APK apart.
+- Your script never sees a card number. Razorpay's page takes those.
+- It also fixes the payee-name complaint UPI could never answer. A `upi://` link
+  carries a payee name and every UPI app throws it away and shows the name your
+  **bank** has on the account instead. A gateway page shows the name registered
+  with the gateway.
+
+### Checking that it works, without spending anything
+
+Use test keys, buy a plan in the app, and pay with Razorpay's test card
+`4111 1111 1111 1111`, any future expiry, any CVV. Watch the app: "Waiting for the
+payment…" should turn into "Payment received — Pro is on." within a few seconds.
+Your sheet grows a **`payments`** tab, one row per purchase, with the reference,
+the amount, the plan, the buyer, and the `pay_…` id a refund would need.
+
+There is also `node scripts/apps_script/selftest.js`, which runs the script's
+coupon and signature code against the app's and prints a pass/fail list. It needs
+nothing installed but Node, and it is worth running after any edit to `Code.gs` —
+it catches the two mistakes that would only otherwise be found by a paying
+customer.
 
 ---
 
@@ -206,6 +313,18 @@ an update. You lose nothing but the waiting.
 | Events show as **"given up on"** | Eight failed attempts. Almost always `SHARED_SECRET` not matching `SITEBAHI_ACTIVATION_SECRET`. Fix the property — it applies immediately, no redeploy needed — then reinstall or wait for the next event to trigger a drain. |
 | Sheet stays empty and nothing errors | You are looking at a different spreadsheet from the one the script is bound to. The script must be created from **Extensions ▸ Apps Script inside that sheet**, not as a standalone project. |
 
+And for automatic activation (Part 4):
+
+| What the buyer sees | What it means |
+| --- | --- |
+| **"The owner has not connected a payment gateway yet."** | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` are not both set. The UPI path below it still works. |
+| **"…could not prove it — SHARED_SECRET is not set."** | Exactly that. The payment is real; set the property and the next one activates by itself. Activate this one with `scripts\mint_code.bat` from the reference they send you. |
+| **"…did not verify against this build."** | `SHARED_SECRET` and the build's `SITEBAHI_ACTIVATION_SECRET` are different strings. Same fix as the "given up on" row above. |
+| **"The owner's endpoint is an older version."** | The deployed script predates Part 4. Paste the current `Code.gs` in and **Deploy ▸ Manage deployments ▸ New version**. |
+| **"The price this app shows and the price the owner's script computed do not agree."** | `MONTHLY_PAISE` on the script and `proMonthlyPaise` in the build disagree. Nothing was charged. |
+| **"The owner's script would not accept that coupon."** | The coupon was minted with a different secret from the one the script holds. Nothing was charged. |
+| Pays, and nothing happens for a minute | Normal for a few seconds. The app asks every four seconds for ten minutes, and again every time it is reopened — a phone that died on the payment page picks the purchase back up on the next visit to checkout. |
+
 ## Changing the script later
 
 Edit the code, save, then **Deploy ▸ Manage deployments ▸ pencil icon ▸ Version:
@@ -215,12 +334,15 @@ Script *properties* take effect the moment you save them — no deployment step.
 
 ## If you outgrow the sheet
 
-Nothing in the app is tied to Apps Script. `lib/services/events_api.dart` speaks
-two plain HTTPS requests — a POST of one JSON event, and a
-`GET ?key=…&limit=…` that answers `{"events":[…]}`. Anything that answers those
-two can replace this: a Cloud Function in front of Firestore, a rented VPS, a
-Cloudflare Worker. Point `events_url` at it and rebuild; nothing else in the app
-changes. `docs/FIREBASE.md` covers the Firebase route if you ever want it.
+Nothing in the app is tied to Apps Script. It speaks four plain HTTPS requests —
+a POST of one JSON event, a `GET ?key=…&limit=…` that answers `{"events":[…]}`,
+and (only if you did Part 4) a `POST ?action=paylink` that answers
+`{"ok":true,"url":…}` and a `GET ?action=paystatus&ref=…` that answers a signed
+`{"ok":true,"state":"paid",…}`. Anything that answers those can replace this: a
+Cloud Function in front of Firestore, a rented VPS, a Cloudflare Worker. Point
+`events_url` at it and rebuild; nothing else in the app changes. `docs/FIREBASE.md`
+covers the Firebase route if you ever want it. Swapping Razorpay for another
+gateway is smaller still — three functions in `Code.gs`, marked as such.
 
 The sheet is unlikely to be the thing that gives out first, though. Apps Script
 allows 20,000 requests a day on a free account, and a Sheet holds ten million
