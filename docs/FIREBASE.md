@@ -1,144 +1,116 @@
-What I need from you to switch on real OTP and Google sign-in
+Firebase, if you ever want it — and why you no longer need it
 =============================================================
 
-You asked for the list of things a Firebase project needs. Here it is, with the
-reason for each one, because two of them cost money and one of them changes what
-both stores make you declare.
+**Read this first: you do not need a Firebase project, and you do not need a
+credit card.** This file used to be a list of eight things to create in the
+Firebase console, two of which cost money. That list is gone, and the reason it
+is gone is worth a paragraph, because it is the single largest cost that has
+been removed from this app.
 
-Nothing in this file is needed for the APK and the setup.exe you are sending
-people right now. Those work today, offline, with no account of yours attached
-to anything. This is the list for the day you want a real SMS code instead of
-"type your number and you are in".
+The bill was never Firebase. It was **phone OTP**. Firebase has required a
+billing account — the *Blaze* plan, with a card attached — for phone sign-in
+since September 2024, and India is a paid SMS band, so every sign-up would have
+cost you real paise. You cancelled OTP in favour of an email address and a
+password, and with the SMS gone the whole reason for attaching a card went with
+it.
 
+What replaced it costs nothing at all:
 
-READ THIS BEFORE YOU START — the honest trade-off
---------------------------------------------------
-Right now SITEBAHI has no server. Nothing you type leaves the machine. That is
-why the Play *Data safety* form and Apple *App Privacy* both say **no data
-collected**, why review is straightforward, and why the app opens on a site with
-no signal at all.
+| What you wanted | What ships today | What it costs |
+| --- | --- | --- |
+| Sign-up and sign-in | Name + password + email, hashed on the device with PBKDF2 | Nothing. No server. |
+| "Forgot password" | An 8-character code you mint yourself with `scripts\make_reset.bat` | Nothing |
+| "Show me who signed up and who paid" | A Google Sheet that fills itself in — **docs\OWNER-BACKEND.md** | Nothing. No card. |
+| Pro activation after a UPI transfer | An 8-character code from `scripts\mint_code.bat` | Nothing |
 
-Firebase changes three things, and you should know them before spending:
+So the answer to *"iske liye backend ho ya master admin ho ya database ho, jo
+bhi banana hai"* turned out to be: a spreadsheet and about ten minutes, with no
+project, no card and no monthly bill. Set it up from
+[docs/OWNER-BACKEND.md](OWNER-BACKEND.md) and stop reading here.
 
-1. **Money.** Phone sign-in has required a billing account (the *Blaze* plan)
-   since September 2024. You are charged per successful OTP, at a rate that
-   depends on the country; India is a paid band, not a free one. Read the live
-   number on <https://firebase.google.com/pricing> under *Phone Authentication*
-   before you decide — it has been revised more than once and I will not quote
-   you a stale figure. Ten fictional test numbers stay free forever, so
-   development costs nothing.
-2. **Privacy paperwork.** A verified number means the number goes to Google.
-   `store/play/data-safety.md` and the Apple *Data Not Collected* answer both
-   become false and have to be rewritten before that version is uploaded. I do
-   that rewrite; you just need to know it is not optional.
-3. **Signal.** First sign-in would need internet. Today it does not.
-
-My recommendation: send out the current build as it is, and do the Firebase work
-the day you actually want verified numbers or a Google button — the app is
-built so that switching it on is a change in one layer, not a rewrite.
+The rest of this file exists for one reason only: so that the day the sheet is
+genuinely too small, you know exactly what the alternative involves and what it
+would change. Nothing below is needed for the APK or the setup.exe you are
+handing out.
 
 
-PART A — the eight things to create
------------------------------------
-All of it is a browser and about twenty minutes. Step 7 needs the Apple
-membership; skip it if you are only doing Android for now.
+When the sheet is actually too small
+------------------------------------
+Not soon. Apps Script allows 20,000 requests a day on a free Gmail account, and
+a Sheet holds ten million cells — at fourteen columns that is several hundred
+thousand events. At one event per sign-in, that is years of a business much
+larger than this one.
 
-**1. The project.** <https://console.firebase.google.com> ▸ *Add project* ▸ name
-it `SITEBAHI`. On the second screen it offers **Google Analytics — turn it
-off.** Analytics is an advertising-identifier SDK; leaving it on would make the
-"no data collected" declaration wrong all by itself and add a third privacy form
-for nothing we use.
+The two things that would really push you off it:
 
-**2. Billing.** Project ▸ ⚙ ▸ *Usage and billing* ▸ *Modify plan* ▸ **Blaze**,
-attach a card, then immediately set a **budget alert** (₹500/month is plenty for
-a first year) so a runaway script cannot surprise you. Without Blaze the Phone
-provider will not send a single real SMS.
+* **You want the list on a website, or more than one person reading it.** A
+  spreadsheet is a spreadsheet; it has no login of its own beyond Google's.
+* **You want the app to read something back from the server** — a licence check,
+  a shared price list, a remote kill switch. The sheet is write-mostly by
+  design, and that design is what makes it free.
 
-**3. The Android app.** Project ▸ ⚙ ▸ *Your apps* ▸ *Add app* ▸ Android.
-Package name, exactly: `com.sitebahi.sitebahi`. Then add **both** fingerprints
-of the release key — the SHA-1 is what Google Sign-In matches on, the SHA-256 is
-what Play Integrity and App Check use:
+What replacing it involves
+--------------------------
+Very little, and this is deliberate. `lib/services/events_api.dart` speaks two
+plain HTTPS requests and nothing else:
 
-    SHA-1    B8:74:F8:F6:3D:6A:46:1D:83:73:99:6D:02:04:41:73:36:71:32:7D
-    SHA-256  61:B2:09:A8:CD:B1:46:BE:6F:3A:90:16:6A:0A:50:9F:F3:A6:3E:E2:E4:A6:A6:21:ED:EC:F3:BF:98:0F:1D:A4
+    POST <url>?sig=<hmac>      body: one JSON event
+    GET  <url>?key=…&limit=…   answers: {"events":[ … ]}
 
-Those are public — they are derivable from any APK you hand out, so they are
-safe to paste into a console or a chat. The keystore they came from is not.
-Finish the wizard and **download `google-services.json`**.
+Anything that answers those two can take over: a Cloud Function in front of
+Firestore, a €4 VPS, a Cloudflare Worker with a D1 table, a PHP file on the
+Hostinger account you already pay for. Put its URL in `events_url=` in
+`secrets.properties`, rebuild, and no other file in the app changes.
 
-**4. The iOS app.** Same screen ▸ *Add app* ▸ iOS. Bundle ID, exactly:
-`com.sitebahi.sitebahi`. **Download `GoogleService-Info.plist`.**
+If that replacement is Firebase specifically
+--------------------------------------------
+Three steps, and — because there is no phone SMS anywhere in this app now — the
+**free Spark plan is enough**, so no card is attached at any point:
 
-**5. Turn the Phone provider on.** *Authentication* ▸ *Sign-in method* ▸ *Phone*
-▸ Enable. On the same panel, open *Phone numbers for testing* and add two, for
-example `+91 9327198035` with code `123456`. Test numbers never send a real SMS
-and never cost anything, which is how I will test the flow without spending your
-money.
+1. <https://console.firebase.google.com> ▸ *Add project* ▸ `SITEBAHI`. On the
+   second screen it offers **Google Analytics — turn it off.** Analytics is an
+   advertising-identifier SDK; leaving it on would make the "no data collected"
+   declaration wrong by itself and add a privacy form for something we do not
+   use.
+2. *Build ▸ Functions* — one HTTPS function that writes the posted event into
+   Firestore and, on a GET with the right key, reads the last N back. It is the
+   same twenty lines as `scripts/apps_script/Code.gs`, in JavaScript that runs
+   somewhere else. (Cloud Functions on Spark are limited but free; if the free
+   invocation allowance is the sticking point, that is the moment to compare a
+   VPS, not to attach a card reflexively.)
+3. Firestore rules that allow **nothing** from a client SDK. The app never
+   speaks to Firestore directly — only to your function — so the rules can and
+   should deny all reads and writes outright. That is what keeps a shipped APK
+   from being able to read your customer list.
 
-**6. Turn the Google provider on.** *Authentication* ▸ *Sign-in method* ▸
-*Google* ▸ Enable, and pick a **support email** (any Gmail you own — it is shown
-on the consent screen). Firebase creates the OAuth client itself; there is
-nothing to copy by hand as long as step 3's SHA-1 is in place.
+Two things that do **not** come back with Firebase, and should not:
 
-**7. iOS push key — only if you have the Apple membership.**
-<https://developer.apple.com/account> ▸ *Keys* ▸ **+** ▸ tick *Apple Push
-Notifications service (APNs)* ▸ Continue ▸ Register ▸ **Download**. Apple lets
-you download that `.p8` **once, ever** — save it where you saved the keystore
-photo. Then Firebase ▸ ⚙ ▸ *Cloud Messaging* ▸ *APNs Authentication Key* ▸
-upload it, with the **Key ID** (10 characters, in the filename) and your **Team
-ID** (10 characters, top-right of the Apple site). This is what lets iOS verify
-the app silently. Without it iOS still works, but every user sees a reCAPTCHA
-web page before the SMS, which looks broken even though it is not.
+* **The keystore fingerprints.** They were in this file for Google Sign-In,
+  which is not part of the app. They are public and harmless
+  (`B8:74:F8:…:32:7D` / `61:B2:09:…:1D:A4`, derivable from any APK you hand
+  out), but nothing needs them today.
+* **The APNs `.p8` key.** That was for silent iOS verification of SMS. With no
+  SMS, there is nothing for it to verify, and Apple's once-only download is one
+  fewer irreplaceable file for you to keep safe.
 
-**8. App Check — the "nobody should be able to hack it" step.** *App Check* ▸
-register the Android app with **Play Integrity** and the iOS app with **App
-Attest** ▸ then *APIs* ▸ *Authentication* ▸ **Enforce**. Without it, anyone who
-pulls your `google-services.json` out of the APK — which is trivial, it ships in
-every APK by design — can script your OTP endpoint and spend your SMS budget for
-you. With it, requests from anything that is not the real signed app are refused
-before they cost a paisa. This is the one step people skip and regret.
-
-
-PART B — what to hand me, literally
------------------------------------
-Make the folder `D:\SITEBAHI-drop\`, put these in it, and say "done":
-
-    google-services.json          from step 3   (safe, ships inside the APK anyway)
-    GoogleService-Info.plist      from step 4   (same)
-    AuthKey_XXXXXXXXXX.p8         from step 7   (SECRET — file only, never in chat)
-    a note with: Key ID, Team ID, and the two test numbers you added
-
-Do not paste the contents of the `.p8` into this chat, and do not mail it. It is
-a key to your Apple account's push service; a file on your own disk is fine, a
-copy in a chat log is not. The first two files are not secret — every Android
-APK in the world contains its own `google-services.json`.
-
-
-PART C — what I cannot do for you, and why
+What would change in the privacy paperwork
 ------------------------------------------
-I have no browser session for your Google account or your Apple account, and
-there is no command-line path that creates a Firebase project, attaches billing
-and enables the Phone provider without an interactive Google login. So those
-eight steps have to be your hands. That is the whole of your side.
+Less than you would expect, because it has **already** changed. The moment the
+app started sending you a row saying "this person signed up", it stopped being
+"no data collected", and both store documents now say so:
+`store/play/data-safety.md` ticks Name and Email Address under Personal info —
+and nothing else — while `store/appstore/listing.txt` does the same under Contact
+Info. Neither is shared with anyone, both are encrypted in transit, and both are
+deletable in-app: *Delete my account* wipes the device and queues a tombstone
+that tells you which row of the sheet to purge.
 
-Everything after the drop folder is mine: adding the SDKs, the OTP screen and
-resend timer, the Google button, keeping the session across restarts, the error
-cases (wrong code, expired code, no signal, number already used, SMS quota hit),
-the tests, rewriting both stores' privacy declarations, and rebuilding the APK
-and the setup.exe so you get the same one-click install you have now.
+Moving that same handful of fields from a Google Sheet to Firestore does not
+change a single answer on either store's form. Both are Google servers; both
+receive exactly the fields listed in `docs/OWNER-BACKEND.md` and no others, and
+`test/cloud_ledger_test.dart` fails the build if anything from anybody's ledger
+— a site, a client, a labourer, a rupee — is ever added to that list.
 
+Nothing about the ledger, the money, the calculators or the offline database
+changes under any of this. The site data has never left the device and none of
+these routes would move it.
 
-PART D — what changes in the app the day this lands
----------------------------------------------------
-* Sign-up becomes: number ▸ real six-digit SMS ▸ verified. The Google button
-  appears on the same screen. Guest entry stays impossible, as you asked.
-* Someone already signed in stays signed in with no signal. Only the very first
-  sign-in on a device needs the internet.
-* Play *Data safety* becomes: collects **phone number**, purpose *account
-  management*, transmitted off device, **not** shared with anyone, encrypted in
-  transit, and deletable in-app — which stays true, because Profile ▸ Account ▸
-  *Delete my account* already deletes everything.
-* Apple *App Privacy* becomes: **Contact Info ▸ Phone Number**, linked to
-  identity, used for *App Functionality* only. Not for tracking.
-* Nothing about the ledger, the money, the calculators or the offline database
-  changes. The site data still never leaves the device.

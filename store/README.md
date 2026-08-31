@@ -79,11 +79,13 @@ Store presence ▸ Main store listing. Paste from `play/listing.txt`: app name
 
 4 — the two forms that decide the release
 -----------------------------------------
-App content ▸ **Data safety**: answer it from `play/data-safety.md`. The first
-question is "does your app collect or share any of the required data types" and
-the answer is **No** — the app has no server, so nothing is transmitted; data
-kept on the phone is explicitly out of scope for that question. Answering yes
-"to be safe" is itself a wrong declaration.
+App content ▸ **Data safety**: answer it from `play/data-safety.md`, and read the
+first page of that file before you start — the answer to "does your app collect
+or share any of the required data types" **depends on whether the build carries
+`--dart-define=SITEBAHI_EVENTS_URL=…`**. With it, the answer is *collect: yes,
+share: no*, and exactly three Personal info rows are ticked. Without it, nothing
+is transmitted and the answer is *no*. Data kept on the phone is out of scope for
+that question either way. Guessing in either direction is a wrong declaration.
 
 App content ▸ everything else (ads, target audience, news, data access,
 government apps, financial features, content rating questionnaire): answer from
@@ -146,9 +148,13 @@ down for every smaller iPhone, so no other size is needed.
 
 3 — the two forms
 -----------------
-App Privacy: **Data Not Collected**. That is the entire section and it is
-accurate — no HTTP client, no analytics SDK, no crash reporter, no advertising
-identifier anywhere in the binary.
+App Privacy: **Name** and **Email Address** under Contact Info — App
+Functionality, linked to identity, not used for tracking — and nothing else on
+Apple's list. That is the answer for a build carrying
+`--dart-define=SITEBAHI_EVENTS_URL=…`; without it the answer is the older **Data
+Not Collected**. The full breakdown, and why each other category stays unticked,
+is in `appstore/listing.txt` under APP PRIVACY. There is no analytics SDK, no
+crash reporter and no advertising identifier in the binary either way.
 
 Age Rating: answer None / No to every question; the result is 4+. The exact
 answers are listed at the end of `appstore/listing.txt`.
@@ -156,10 +162,11 @@ answers are listed at the end of `appstore/listing.txt`.
 4 — review notes (this is the part that gets apps rejected)
 -----------------------------------------------------------
 Paste the *App Review Information* block from `appstore/listing.txt` verbatim
-into the notes field. It tells the reviewer that sign-in takes any 10-digit
-Indian mobile number with no OTP and no test account, that the app is fully
-offline, that there is nothing to buy, and where the two things review always
-checks live: account deletion at Profile ▸ Account ▸ Delete my account
+into the notes field. It tells the reviewer that they create an account
+themselves with any name, password and email address — no OTP, no test account,
+because accounts exist only on the device that made them — that the ledger stays
+on the device, that there is nothing to buy, and where the two things review
+always checks live: account deletion at Profile ▸ Account ▸ Delete my account
 (Guideline 5.1.1(v)) and the optional camera/photo permission. Leaving that
 field empty is the single most common reason a first submission comes back.
 

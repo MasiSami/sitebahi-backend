@@ -30,22 +30,24 @@
 <header>
   <div class="brand">SITEBAHI</div>
   <h1>Privacy policy</h1>
-  <p class="dim">Last updated 29 August 2026</p>
+  <p class="dim">Last updated 31 August 2026</p>
 </header>
-<p>SITEBAHI is a construction site ledger that runs entirely on your own device. It has no accounts server, no analytics service and no advertising network. This policy exists because app stores require one, and because you are owed a plain answer to "where does my data go".</p>
+<p>SITEBAHI is a construction site ledger that runs on your own device. Your ledger stays there. It has no analytics service and no advertising network, and the only thing it ever sends anywhere is a short note to the publisher when an account is created, signed in to or paid for. This policy exists because app stores require one, and because you are owed a plain answer to "where does my data go".</p>
 <h2 id="the-short-answer">The short answer</h2>
-<p>Nothing you type into SITEBAHI leaves your device unless you export or back it up yourself. We do not receive it, cannot read it and never see it.</p>
+<p>Your ledger never leaves your device. Not a site, not a client, not a worker, not one rupee you have entered, not a photo — none of it is sent anywhere, and we could not read it if we wanted to.</p>
+<p>Your account name and email address do go to the publisher, along with the fact that you signed up, signed in, started the trial or paid. That is the whole of it, and the section "What is sent to the publisher" below lists every field.</p>
 <h2 id="what-sitebahi-stores-and-where">What SITEBAHI stores, and where</h2>
-<p>Your mobile number and name, your firm details, your sites, daily entries, labour and contractor records, materials, machinery, measurements, bills, payments and any photos or documents you attach are written to a database file in this app's private storage on this device.</p>
+<p>Your name and email address, your firm details, your sites, daily entries, labour and contractor records, materials, machinery, measurements, bills, payments and any photos or documents you attach are written to a database file in this app's private storage on this device.</p>
 <p>On Android and iOS that folder belongs to the app and other apps cannot read it. On Windows it sits in your own user profile.</p>
-<p>The app-lock PIN, if you set one, is stored only as a one-way PBKDF2-SHA256 fingerprint with a random salt. The PIN itself is not stored anywhere and cannot be recovered by us or by anyone else.</p>
-<h2 id="what-we-collect">What we collect</h2>
-<p>Nothing. There is no SITEBAHI account server. We collect no personal data, no usage analytics, no crash reports, no advertising identifier and no location.</p>
-<p>Signing in with a mobile number creates the ledger that belongs to that number on this device. The number is not transmitted, no SMS is sent, and it is not checked against anything.</p>
+<p>Your password is never stored. Only a one-way PBKDF2-SHA256 fingerprint of it is kept, with a random salt and 120,000 rounds, which cannot be turned back into the password by us or by anyone who takes the device. The app-lock PIN, if you set one, is stored the same way.</p>
+<h2 id="what-is-sent-to-the-publisher">What is sent to the publisher</h2>
+<p>When you create an account, sign in, start the free trial, tell us you have paid, or have Pro switched on, the app sends the publisher a single short record. It contains: which of those things happened, when, your name, your email address (and your mobile number if your account was made in an older version that asked for one), and — for a payment — the amount and the reference number you typed.</p>
+<p>It is sent over an encrypted https connection to a server the publisher controls, and it is not shared with anybody else, sold, or used for advertising. It exists so that support can recognise you when you write in, and so a payment you say you made can be found and confirmed.</p>
+<p>Nothing else is sent, ever. No site name, no client, no address, no worker, no wage, no bill, no measurement, no photo, no total out of your ledger, and no password, hash or PIN. This is enforced in the app's own test suite: a change that added any of them would fail the build rather than reach you.</p>
 <h2 id="permissions-and-why">Permissions, and why</h2>
 <p>Camera — only when you tap to attach a photo to a site, a day or a document. Photos you take are saved into the app's own folder.</p>
 <p>Photos / files — only when you pick an existing image or file to attach, or choose where to save an export or a backup.</p>
-<p>Internet — used for exactly two things, and only if you start them: opening a UPI or payment page when you choose to subscribe, and opening a link such as this policy in your browser. The app is fully usable with the network off.</p>
+<p>Internet — used for three things: sending the account record described above, opening a UPI or payment page when you choose to subscribe, and opening a link such as this policy in your browser. Everything else in the app works with the network off, and if it is off when you sign in, the record waits on the device until there is a connection.</p>
 <h2 id="when-data-does-leave-the-device">When data does leave the device</h2>
 <p>Only when you make it. Exporting a PDF or Excel file, or taking a backup, writes a file where you choose and then it is yours to move. Sharing one hands it to whichever app you pick. We are not part of any of that.</p>
 <h2 id="payments">Payments</h2>
@@ -54,7 +56,8 @@
 <h2 id="children">Children</h2>
 <p>SITEBAHI is a tool for construction businesses and is not directed at children.</p>
 <h2 id="delete">Deleting everything</h2>
-<p>Profile ▸ Account ▸ Delete my account erases your account and every site, day, entry, bill, payment and attachment belonging to it from this device, immediately and permanently. Uninstalling the app removes the database file as well. Because we hold no copy, there is nothing left for us to delete.</p>
+<p>Profile ▸ Account ▸ Delete my account erases your account and every site, day, entry, bill, payment and attachment belonging to it from this device, immediately and permanently. Uninstalling the app removes the database file as well.</p>
+<p>It also throws away any account record still waiting to be sent, and sends the publisher one last note saying this account was deleted — carrying only your email address or number, so they know which of their own rows to remove. They hold nothing else about you, and nothing at all out of your ledger. If you want their copy removed and cannot use the button, write to the support address on the About screen.</p>
 <h2 id="changes">Changes</h2>
 <p>If this policy changes, the new version ships with the app update and the date at the top changes with it.</p>
 <h2 id="contact">Contact</h2>

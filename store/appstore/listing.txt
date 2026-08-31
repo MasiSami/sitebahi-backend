@@ -90,7 +90,9 @@ Attach site photos, bills and drawings to a day or to a site, from the camera or
 your photo library.
 
 BUILT TO BE PRIVATE
-• Your ledger never leaves the phone. SITEBAHI has no server.
+• Your ledger never leaves the phone. No site, no client, no worker, no rupee
+  and no photo you enter is ever sent anywhere.
+• Your password is never stored — only a slow, salted one-way hash of it.
 • Optional 6-digit app lock, so handing the phone to someone does not hand over
   your accounts.
 • Backup and restore to a file you choose.
@@ -147,29 +149,51 @@ Answer "None" / "No" to every question. Expected rating: 4+.
 
 APP PRIVACY  (App Store Connect ▸ App Privacy)
 ----------------------------------------------
-Data collection ..... "Data Not Collected"
+This answer depends on ONE build flag, exactly as the Play form does — see
+store/play/data-safety.md, which explains it at length. Built without
+`--dart-define=SITEBAHI_EVENTS_URL=…` the app transmits nothing and the answer
+is the old "Data Not Collected". Built with it, answer:
 
-That single answer is the whole section, and it is accurate: there is no
-`http` client, no analytics SDK, no crash reporter and no advertising
-identifier anywhere in the binary. Apple's definition of collection is
-transmission off the device; a ledger written to the app container is storage,
-not collection. PrivacyInfo.xcprivacy declares the three required-reason APIs
-the app really calls (file timestamps, NSUserDefaults, disk space).
+Data collected ...... Contact Info ▸ Name          — App Functionality, linked
+                                                     to identity, NOT used for
+                                                     tracking
+                      Contact Info ▸ Email Address — same
+Data NOT collected ... everything else on Apple's list: no identifiers, no usage
+                       data, no diagnostics, no purchases (the App Store edition
+                       has no paid tier at all), no location, no contacts, no
+                       photos, no financial info, no "other data".
+Tracking ............. No. There is no ad network, no attribution SDK and no
+                       identifier for advertisers anywhere in the binary.
+
+Accurate because Apple's definition of collection is transmission off the
+device: the two account fields are transmitted to the publisher's own endpoint,
+and the ledger written to the app container is storage, not collection. There is
+no analytics SDK, no crash reporter and no advertising identifier in the binary.
+PrivacyInfo.xcprivacy declares the three required-reason APIs the app really
+calls (file timestamps, NSUserDefaults, disk space).
 
 
 APP REVIEW INFORMATION  (the notes field — paste verbatim)
 ----------------------------------------------------------
-Sign-in needs no test account and no OTP.
+No demo account is needed, and none can be supplied, because accounts are
+created on the device and exist nowhere else.
 
-On the first screen, enter any 10-digit Indian mobile number that starts with
-6, 7, 8 or 9 — for example 9327198035 — and a name. That is the whole sign-in.
-This version keeps every record on the device, so the mobile number is a local
-identity for the ledger, not a credential checked against a server. There is no
-SMS, no password and no verification step to wait for, which is why no demo
-account is supplied.
+On the first screen tap "Sign up", then enter any name, any password of 8
+characters or more, and any email address — for example review@example.com. The
+account is created immediately and you are in. Sign in afterwards with that same
+email and password. There is no SMS, no OTP, no email confirmation and no server
+to wait for, which is why a supplied test account would be meaningless: it would
+not exist on the reviewer's device.
 
-The app is fully offline. It has no server, sends no data anywhere, contains no
-advertising and no analytics. Airplane mode changes nothing.
+If the password is forgotten, the app asks the publisher for an 8-character
+reset code rather than mailing a link, because it runs no mail server. That path
+is not needed for review.
+
+Every record stays on the device. The app is fully usable in airplane mode; the
+only network traffic it ever produces is one short account record — name, email
+address and which of sign-up / sign-in / trial / purchase happened — posted to
+the publisher's own endpoint so support can recognise a customer. Nothing out of
+the ledger is ever transmitted. No advertising, no analytics, no tracking.
 
 There is nothing to buy: no subscription, no in-app purchase, no external
 purchase link. Every feature is available immediately.
@@ -182,9 +206,11 @@ Where to find the two things review usually checks for:
    "Add photo" on a site or a day. Declining the permission leaves the rest of
    the app working.
 
-Sign in with Apple (4.8) is not applicable: the app offers no third-party or
-social login — no Google, no Facebook, no email/password service — only the
-local mobile-number identity described above.
+Sign in with Apple (4.8) is not applicable: 4.8 applies to apps that use a
+third-party or social login *service*, and this app uses none — no Google, no
+Facebook, no OAuth provider of any kind. The email address and password are an
+account created and checked on the device itself, which is not a login service,
+so there is nothing for Sign in with Apple to sit alongside.
 
 To see the app with data in it quickly: Sites ▸ + ▸ any name ▸ Save, then open
 the site, Add day, and add an entry under Labour or Material. Everything else

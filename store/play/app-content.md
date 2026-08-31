@@ -31,11 +31,13 @@ All or some functionality is restricted .... YES
 
 Provide these instructions, because a reviewer meets the sign-in screen first:
 
-    Sign-in needs only an Indian mobile number. Enter any 10-digit number that
-    starts with 6, 7, 8 or 9 — for example 9327198035 — and a name. There is no
-    OTP and no password: this version keeps the whole ledger on the device, so
-    the number is a local identity, not a credential checked against a server.
-    Nothing else in the app is gated. No test account is needed.
+    Tap "Sign up" and enter any name, any password of 8 characters or more, and
+    any email address — for example review@example.com. The account is created
+    on the device immediately and you are in; sign in afterwards with that same
+    email and password. There is no OTP, no email confirmation and no server to
+    wait for, which is why no test account is supplied: accounts exist only on
+    the device that made them, so ours would not exist on yours. Nothing else in
+    the app is gated.
 
     The optional 6-digit app lock is off until a user turns it on, so a fresh
     install never asks for a PIN.

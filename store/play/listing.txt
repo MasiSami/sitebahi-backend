@@ -62,7 +62,9 @@ Attach site photos, bills and drawings to a day or to a site, straight from the
 camera or the gallery.
 
 BUILT TO BE PRIVATE
-• Your ledger never leaves the phone. SITEBAHI has no server.
+• Your ledger never leaves the phone. No site, no client, no worker, no rupee
+  and no photo you enter is ever sent anywhere.
+• Your password is never stored — only a slow, salted one-way hash of it.
 • Optional 6-digit app lock, so handing the phone to someone does not hand over
   your accounts.
 • Backup and restore to a file you choose, on your own storage.

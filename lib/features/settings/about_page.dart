@@ -1,15 +1,17 @@
 /// About — what this app is, who made it, and the honest small print.
 ///
-/// The small print is deliberate. SITEBAHI has no server, and a few things
-/// follow from that which the user deserves to read plainly rather than
-/// discover: sign-in verifies nothing, the offline activation code can be minted
-/// by anyone who decompiles the build, and the data lives only on the device
-/// unless a backup is kept somewhere.
+/// The small print is deliberate. A few things follow from how this app is built
+/// which the user deserves to read plainly rather than discover: the offline
+/// activation code can be minted by anyone who decompiles the build, the ledger
+/// lives only on the device unless a backup is kept somewhere, and — in a build
+/// that carries an endpoint — the account's name and email are sent to the
+/// publisher while nothing from the ledger ever is.
 ///
-/// The notes are also storefront-aware. A Play or App Store build has no paid
-/// tier — see [AppConfig.store] — so the activation and UPI notes describe
-/// something that does not exist in it, and printing them anyway would be the
-/// same kind of untruth this page exists to avoid.
+/// The notes are storefront- and endpoint-aware. A Play or App Store build has no
+/// paid tier — see [AppConfig.store] — so the activation and UPI notes describe
+/// something that does not exist in it, and a build with no [AppConfig.eventsUrl]
+/// really does send nothing at all. Printing either claim in the build it is false
+/// for would be the same kind of untruth this page exists to avoid.
 library;
 
 import 'package:flutter/material.dart';
@@ -59,28 +61,56 @@ class AboutPage extends StatelessWidget {
                 ),
                 _Para(
                   'Your data stays with you',
-                  'There is no ${AppConfig.appName} server. Everything you enter is stored '
-                      'only on this device. That is private by default — but it also means '
-                      'if the device is lost and you have no backup, the data is gone. '
-                      'Take a backup from Settings ▸ Your data and keep it somewhere safe.',
+                  'Your ledger — every site, every day, every rupee, every photo — is '
+                      'stored only on this device and is never sent anywhere. That is '
+                      'private by default, but it also means if the device is lost and you '
+                      'have no backup, the data is gone. Take a backup from Settings ▸ '
+                      'Your data and keep it somewhere safe.',
                 ),
                 _Note(
-                  Icons.smartphone_outlined,
-                  'Your mobile number',
-                  'Signing in creates the ledger that belongs to that number. Nothing is '
-                      'sent to us and no SMS is sent to you, because there is no server to '
-                      'send it — the number is the name on your ledger, not a password. To '
-                      'stop someone else opening the app on this device, set a PIN in '
-                      'Settings ▸ App lock.',
+                  Icons.person_outline,
+                  'Your account',
+                  'Your email address is the name on your ledger and your password is what '
+                      'opens it. The password is never stored — only a slow, salted '
+                      'PBKDF2-SHA256 hash of it, which cannot be turned back into the '
+                      'password. If you forget it, ask the publisher for a reset code; '
+                      'there is no mail server here to send you one automatically. To stop '
+                      'someone else opening the app on this device, set a PIN in Settings ▸ '
+                      'App lock.',
                 ),
+                // Truthful either way, and decided at build time rather than
+                // hedged: a build with no endpoint compiled in genuinely sends
+                // nothing, and telling those users that their name was uploaded
+                // would be its own untruth. See AppConfig.eventsUrl.
+                if (AppConfig.eventsUrl.isNotEmpty)
+                  _Note(
+                    Icons.cloud_upload_outlined,
+                    'What the publisher can see',
+                    'When you sign up, sign in, start the trial or buy Pro, this app tells '
+                        'the publisher your name and email address and which of those things '
+                        'happened. That is all it sends — and it is how support can answer '
+                        'you and confirm a payment. Nothing out of your ledger goes with it: '
+                        'no site, no client, no worker, no amount you have entered, no photo. '
+                        'Deleting your account from Profile ▸ Account wipes this device and '
+                        'tells the publisher to remove their copy.',
+                  )
+                else
+                  _Note(
+                    Icons.cloud_off_outlined,
+                    'Nothing is sent anywhere',
+                    'This build has no address to send anything to. Not your name, not your '
+                        'email, not one figure out of your ledger. It works with the phone in '
+                        'flight mode from the day you install it to the day you stop.',
+                  ),
+
                 if (!AppConfig.isStoreBuild) ...[
                   _Note(
                     Icons.verified_user_outlined,
                     'Offline activation',
-                    'Because there is no server, Pro can be activated offline with a code '
-                        'the owner gives you after checking their bank statement. A determined '
+                    'Because nothing here can check a bank account, Pro is activated with a '
+                        'code the owner gives you after looking at their statement. A determined '
                         'person who decompiles the app could generate their own code; closing '
-                        'that gap needs a server, which a free app does not run.',
+                        'that gap needs a real server, which a free app does not run.',
                   ),
                   _Note(
                     Icons.account_balance_outlined,
