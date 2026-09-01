@@ -118,6 +118,55 @@ var PROPS = PropertiesService.getScriptProperties();
 var SHEET_NAME = 'events';
 var SALES_SHEET = 'payments';
 
+/**
+ * One script property, found even if its name or its value picked up whitespace.
+ *
+ * WHY THIS IS NOT PARANOIA. Every property on this script is put there by a
+ * human pasting into two small boxes in a web form. A name typed as
+ * `SHARED_SECRET ` with one trailing space, or a value copied out of a text file
+ * with a newline on the end, looks *identical* in the Apps Script UI — the boxes
+ * do not show whitespace and there is no validation. `getProperty('SHARED_SECRET')`
+ * then returns null, and the failure is silent and severe: signature checking
+ * turns itself off, and the endpoint starts accepting unsigned events from
+ * anybody who has the URL.
+ *
+ * That is not a hypothetical. It happened on this project's own first set-up, and
+ * it cost longer to find than it should have because nothing in the UI or in the
+ * script's replies pointed at whitespace. So names are matched with whitespace
+ * removed and case folded, and values are trimmed. No property here is ever
+ * meant to carry leading or trailing space — not a key, not a secret, not
+ * `live`/`test` — so there is nothing to lose by taking it off.
+ *
+ * See also `?action=propcheck&key=OWNER_KEY`, which reports what this function
+ * can actually see without ever printing a value.
+ */
+var _PROP_CACHE = null;
+
+/** Whitespace, including the invisible kinds a copy-paste drags along. */
+var _BLANKS = /[\s\u00a0\u200b-\u200d\ufeff]/g;
+
+function _propKey(name) {
+  return String(name).replace(_BLANKS, '').toUpperCase();
+}
+
+function _prop(name) {
+  if (!_PROP_CACHE) {
+    _PROP_CACHE = {};
+    var all = PROPS.getProperties() || {};
+    for (var k in all) {
+      if (Object.prototype.hasOwnProperty.call(all, k)) {
+        // Trimmed with the same character set the name is matched on, so a
+        // zero-width space on the end of a pasted secret cannot survive either.
+        _PROP_CACHE[_propKey(k)] = String(all[k])
+          .replace(/^[\s\u00a0\u200b-\u200d\ufeff]+/, '')
+          .replace(/[\s\u00a0\u200b-\u200d\ufeff]+$/, '');
+      }
+    }
+  }
+  var v = _PROP_CACHE[_propKey(name)];
+  return v === undefined || v === '' ? null : v;
+}
+
 /** Plan lengths the app offers. A request for any other month count is refused. */
 var MONTHS_ALLOWED = [1, 3, 6, 12];
 var DEFAULT_MONTHLY_PAISE = 399900;
@@ -248,12 +297,12 @@ function doGet(e) {
     // here is the payer's, arriving from the gateway. It is an HTML full stop, not
     // an API, and it is told nothing it did not already know.
     if (action === 'done') return _donePage(e);
-    if (action !== 'events' && action !== 'paycheck') {
+    if (action !== 'events' && action !== 'paycheck' && action !== 'propcheck') {
       return _json({ ok: false, error: 'unknown-action' });
     }
 
     var key = (e && e.parameter && e.parameter.key) || '';
-    var expected = PROPS.getProperty('OWNER_KEY') || '';
+    var expected = _prop('OWNER_KEY') || '';
     if (!expected) {
       return _json({ ok: false, error: 'OWNER_KEY is not set on this script.' });
     }
@@ -268,6 +317,10 @@ function doGet(e) {
     // with paystatus deliberately: it reports what the gateway said about the
     // credentials, and that is a sentence nobody but the owner may read.
     if (action === 'paycheck') return _payCheck();
+    // Same reasoning, and the same audience. This one exists because a property
+    // that did not save is invisible in the Apps Script UI, and the consequence —
+    // signature checking silently off — is the worst failure this script has.
+    if (action === 'propcheck') return _propCheck();
 
     var limit = Math.min(Math.max(parseInt(e.parameter.limit, 10) || 500, 1), 5000);
     var sheet = _sheet();
@@ -504,7 +557,7 @@ function _firstPaymentId(link) {
  * ₹3,999 will dispute it, and they will be right.
  */
 function _priceFor(months, coupon, email) {
-  var monthly = Number(PROPS.getProperty('MONTHLY_PAISE')) || DEFAULT_MONTHLY_PAISE;
+  var monthly = Number(_prop('MONTHLY_PAISE')) || DEFAULT_MONTHLY_PAISE;
   var gross = monthly * months;
   var code = String(coupon || '').trim();
   if (!code) return { paise: gross, gross: gross, percent: 0, problem: '' };
@@ -564,7 +617,7 @@ function _couponPercent(code, email) {
   var tag = parseInt(bits.substring(23), 2); // 37 bits — inside a double, exactly
   if (!(percent >= 1 && percent <= 100)) return 0;
 
-  var secret = PROPS.getProperty('SHARED_SECRET') || '';
+  var secret = _prop('SHARED_SECRET') || '';
   if (!secret) return 0; // cannot verify, therefore cannot honour
   // Normalised here as well as by the caller, because CouponMint.normaliseEmail is
   // part of what was signed: a stray capital or space in the address would fail
@@ -636,8 +689,8 @@ function _tag37(message, secret) {
  * script works out the rest.
  */
 function _gwKeys() {
-  var ppId = (PROPS.getProperty('PHONEPE_CLIENT_ID') || '').trim();
-  var ppSecret = (PROPS.getProperty('PHONEPE_CLIENT_SECRET') || '').trim();
+  var ppId = (_prop('PHONEPE_CLIENT_ID') || '').trim();
+  var ppSecret = (_prop('PHONEPE_CLIENT_SECRET') || '').trim();
   if (ppId && ppSecret) {
     return {
       provider: 'phonepe',
@@ -646,24 +699,24 @@ function _gwKeys() {
       clientSecret: ppSecret,
       // 1 is what every live dashboard currently shows. Kept configurable because
       // it is the one PhonePe field that has changed value in the past.
-      clientVersion: (PROPS.getProperty('PHONEPE_CLIENT_VERSION') || '1').trim(),
+      clientVersion: (_prop('PHONEPE_CLIENT_VERSION') || '1').trim(),
     };
   }
 
-  var mid = (PROPS.getProperty('PHONEPE_MERCHANT_ID') || '').trim();
-  var salt = (PROPS.getProperty('PHONEPE_SALT_KEY') || '').trim();
+  var mid = (_prop('PHONEPE_MERCHANT_ID') || '').trim();
+  var salt = (_prop('PHONEPE_SALT_KEY') || '').trim();
   if (mid && salt) {
     return {
       provider: 'phonepe',
       api: 'v1',
       merchantId: mid,
       saltKey: salt,
-      saltIndex: (PROPS.getProperty('PHONEPE_SALT_INDEX') || '1').trim(),
+      saltIndex: (_prop('PHONEPE_SALT_INDEX') || '1').trim(),
     };
   }
 
-  var id = (PROPS.getProperty('RAZORPAY_KEY_ID') || '').trim();
-  var secret = (PROPS.getProperty('RAZORPAY_KEY_SECRET') || '').trim();
+  var id = (_prop('RAZORPAY_KEY_ID') || '').trim();
+  var secret = (_prop('RAZORPAY_KEY_SECRET') || '').trim();
   // Both or neither. A key id with no secret cannot authenticate anything, and
   // answering 'no-gateway' sends the payer to the UPI path that does work.
   if (id && secret) return { provider: 'razorpay', id: id, secret: secret };
@@ -717,8 +770,8 @@ function _ppOrderId(ref, attempt) {
  * new value into Script Properties — not by waiting for a new copy of this file.
  */
 function _ppHost(kind) {
-  var test = (PROPS.getProperty('PHONEPE_ENV') || 'live').trim().toLowerCase() === 'test';
-  var over = (PROPS.getProperty('PHONEPE_' + kind + '_BASE') || '').trim();
+  var test = (_prop('PHONEPE_ENV') || 'live').trim().toLowerCase() === 'test';
+  var over = (_prop('PHONEPE_' + kind + '_BASE') || '').trim();
   if (over) return over.replace(/\/+$/, '');
   var live = {
     OAUTH: 'https://api.phonepe.com/apis/identity-manager',
@@ -1119,7 +1172,7 @@ function _rzpOneLink(keys, id) {
  * event upload's signature becoming a valid "this reference is paid".
  */
 function _paySign(message) {
-  var secret = PROPS.getProperty('SHARED_SECRET') || '';
+  var secret = _prop('SHARED_SECRET') || '';
   if (!secret) return '';
   var bytes = Utilities.computeHmacSha256Signature('pay-v1|' + message, secret);
   return bytes.map(function (b) {
@@ -1139,7 +1192,7 @@ function _paySign(message) {
  * automatic activation work at all, which is the incentive pointing the right way.
  */
 function _paySignatureOk(message, sig) {
-  var secret = PROPS.getProperty('SHARED_SECRET') || '';
+  var secret = _prop('SHARED_SECRET') || '';
   if (!secret) return true;
   if (!sig) return false;
   return _equal(_paySign(message), String(sig).toLowerCase());
@@ -1406,6 +1459,59 @@ function _donePage(e) {
  * echoed with only its first six characters kept, which is enough for the owner to
  * see they pasted the right one of two and useless to anybody else.
  */
+/**
+ * What this script can actually see in its own Script Properties.
+ *
+ * WHY IT EXISTS. Setting a property is two text boxes and a Save button, and
+ * every way of getting it wrong looks correct afterwards: a trailing space in the
+ * name, a newline dragged in with a pasted secret, the second row added but Save
+ * pressed before it, the value pasted into the name box. None of it is visible in
+ * the UI, and the script's own behaviour barely changes — except that
+ * `_signatureOk` sees no secret and starts accepting unsigned events from anyone
+ * holding the URL. That is the single worst outcome available here, and it should
+ * not take an experiment with a forged request to discover it.
+ *
+ * WHAT IT WILL NOT DO. It never returns a value, not even a truncated one. A
+ * length and a yes/no is enough to tell a missing property from a mistyped one,
+ * and a length cannot be replayed. `wasTrimmed`/`nameHadSpace` are reported per
+ * property so a paste that _looked_ fine but needed cleaning up is still worth
+ * knowing about — `_prop` repairs it, but the sheet's owner may want to fix the
+ * source of it too.
+ */
+function _propCheck() {
+  var raw = PROPS.getProperties() || {};
+  var seen = [];
+  for (var k in raw) {
+    if (!Object.prototype.hasOwnProperty.call(raw, k)) continue;
+    var value = String(raw[k]);
+    var clean = _prop(k);
+    seen.push({
+      name: _propKey(k),
+      nameHadSpace: _propKey(k) !== k,
+      length: clean === null ? 0 : clean.length,
+      wasTrimmed: clean !== null && clean !== value,
+    });
+  }
+  seen.sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+
+  var need = ['OWNER_KEY', 'SHARED_SECRET'];
+  var missing = [];
+  for (var i = 0; i < need.length; i++) {
+    if (!_prop(need[i])) missing.push(need[i]);
+  }
+
+  var out = { ok: missing.length === 0, properties: seen, missing: missing };
+  if (missing.length) {
+    out.detail = 'Project Settings > Script Properties: add ' + missing.join(' and ')
+      + '. The name must be exactly that, with no space before or after it.';
+  }
+  // Reported plainly, because "events arrive and nothing complains" is what an
+  // unset secret looks like from the outside.
+  out.signaturesChecked = !!_prop('SHARED_SECRET');
+  out.gatewayConfigured = !!_gwKeys();
+  return _json(out);
+}
+
 function _payCheck() {
   var keys = _gwKeys();
   if (!keys) {
@@ -1422,10 +1528,10 @@ function _payCheck() {
     ok: false,
     provider: keys.provider,
     api: keys.api || 'v1',
-    signing: PROPS.getProperty('SHARED_SECRET') ? 'set' : 'MISSING',
+    signing: _prop('SHARED_SECRET') ? 'set' : 'MISSING',
   };
   if (keys.provider === 'phonepe') {
-    out.env = (PROPS.getProperty('PHONEPE_ENV') || 'live').trim().toLowerCase();
+    out.env = (_prop('PHONEPE_ENV') || 'live').trim().toLowerCase();
     // Worth showing: PhonePe rejects a create whose redirectUrl is empty, and this
     // is empty exactly when the script has never been deployed as a web app.
     out.redirect = _ppRedirect();
@@ -1510,7 +1616,7 @@ function _sheet() {
  * same secret.
  */
 function _signatureOk(body, sig) {
-  var secret = PROPS.getProperty('SHARED_SECRET') || '';
+  var secret = _prop('SHARED_SECRET') || '';
   if (!secret) return true; // not configured yet — see the note at the top
   if (!sig) return false;
   var bytes = Utilities.computeHmacSha256Signature('event-v1|' + body, secret);

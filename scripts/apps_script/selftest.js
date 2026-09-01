@@ -49,7 +49,12 @@ const cache = { store: {}, clear: () => { cache.store = {}; } };
 // --- the Apps Script services this file touches, in miniature ---------------
 const sandbox = {
   PropertiesService: {
-    getScriptProperties: () => ({ getProperty: (k) => (props[k] ? String(props[k]) : null) }),
+    getScriptProperties: () => ({
+      getProperty: (k) => (props[k] ? String(props[k]) : null),
+      // A copy, because _prop() walks it and the script must not be able to
+      // reach back into this object and change what a later check sees.
+      getProperties: () => Object.assign({}, props),
+    }),
   },
   CacheService: {
     getScriptCache: () => ({
@@ -253,11 +258,17 @@ function withProps(extra, fn) {
   gw.forEach((k) => { saved[k] = props[k]; delete props[k]; });
   Object.keys(extra).forEach((k) => { props[k] = extra[k]; });
   cache.clear();
+  // _prop() memoises the whole property map for the life of one invocation, which
+  // in production is one request. Here the whole file is one "invocation", so the
+  // memo has to be dropped by hand or every check after the first would read the
+  // properties the first one happened to set.
+  sandbox._PROP_CACHE = null;
   try {
     return fn();
   } finally {
     gw.forEach((k) => { delete props[k]; if (saved[k] !== undefined) props[k] = saved[k]; });
     cache.clear();
+    sandbox._PROP_CACHE = null;
   }
 }
 
@@ -588,6 +599,71 @@ check('nothing at all becomes an empty cell, not the word undefined',
 
 check('the dedup look-back is bounded, so a big sheet still accepts a sign-up',
   sandbox.SEEN_LOOKBACK > 0 && sandbox.SEEN_LOOKBACK <= 5000, true);
+
+// --- properties survive a human pasting into a web form --------------------
+//
+// Every one of these is a real way to get Script Properties wrong, and all of
+// them look correct in the Apps Script UI afterwards. The stakes are not even:
+// a mistyped OWNER_KEY locks the owner out and is obvious, while a SHARED_SECRET
+// that did not land turns signature checking off and looks like everything
+// working. That asymmetry is why the repair is in _prop and not in a doc note.
+{
+  const NBSP = String.fromCharCode(160);
+  const ZWSP = String.fromCharCode(8203);
+  const restore = Object.assign({}, props);
+  const only = (obj) => {
+    Object.keys(props).forEach((k) => delete props[k]);
+    Object.assign(props, obj);
+    sandbox._PROP_CACHE = null;
+  };
+
+  only({ 'SHARED_SECRET ': 'abc' });
+  check('a trailing space in the property NAME still finds the value',
+    sandbox._prop('SHARED_SECRET'), 'abc');
+
+  only({ ' owner_key': 'k' });
+  check('a leading space and the wrong case both still find it',
+    sandbox._prop('OWNER_KEY'), 'k');
+
+  only({ SHARED_SECRET: '  abc\n' });
+  check('a newline dragged in with a pasted value is trimmed off',
+    sandbox._prop('SHARED_SECRET'), 'abc');
+
+  only({ SHARED_SECRET: NBSP + 'abc' + ZWSP });
+  check('the invisible spaces a copy-paste drags along are trimmed too',
+    sandbox._prop('SHARED_SECRET'), 'abc');
+
+  only({ SHARED_SECRET: '   ' });
+  check('a property saved as nothing but spaces counts as not set',
+    sandbox._prop('SHARED_SECRET'), null);
+
+  only({});
+  check('a property that was never added reads as null, not as undefined',
+    sandbox._prop('SHARED_SECRET'), null);
+
+  only({ OWNER_KEY: 'k', SHARED_SECRET: 's' });
+  check('propcheck says ok when both required properties are there',
+    JSON.parse(sandbox._propCheck()).ok, true);
+  check('propcheck reports lengths, never the values themselves',
+    JSON.stringify(JSON.parse(sandbox._propCheck()).properties)
+      .indexOf('"k"') === -1, true);
+
+  only({ OWNER_KEY: 'k' });
+  const report = JSON.parse(sandbox._propCheck());
+  check('propcheck names the missing property instead of hinting at one',
+    report.missing.join(','), 'SHARED_SECRET');
+  check('propcheck says out loud that signatures are not being checked',
+    report.signaturesChecked, false);
+
+  only({ 'OWNER_KEY ': 'k', SHARED_SECRET: 's' });
+  const spaced = JSON.parse(sandbox._propCheck());
+  check('propcheck flags the name that had a space, so the owner can fix the source',
+    spaced.properties.filter((p) => p.nameHadSpace).map((p) => p.name).join(','),
+    'OWNER_KEY');
+  check('and still reports ok, because _prop found it anyway', spaced.ok, true);
+
+  only(restore);
+}
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
 process.exit(failed ? 1 : 0);
