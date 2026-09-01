@@ -381,6 +381,9 @@ an update. You lose nothing but the waiting.
 | Master admin says **"This build has no endpoint"** | The build was made without `SITEBAHI_EVENTS_URL`, or with an `http://` one. Rebuild with the define. |
 | Events show as **"given up on"** | Eight failed attempts. Almost always `SHARED_SECRET` not matching `SITEBAHI_ACTIVATION_SECRET`. Fix the property — it applies immediately, no redeploy needed — then reinstall or wait for the next event to trigger a drain. |
 | Sheet stays empty and nothing errors | You are looking at a different spreadsheet from the one the script is bound to. The script must be created from **Extensions ▸ Apps Script inside that sheet**, not as a standalone project. |
+| A cell has an **apostrophe** in front of it in the formula bar | Deliberate, and worth knowing why. Anything a person types into the app arrives here as text for a cell, and a sheet treats a value starting with `=`, `+`, `-` or `@` as a formula. Somebody could therefore sign up under the name `=IMPORTDATA("https://…")` and have *your* spreadsheet fetch a stranger's URL — handing over the row it sits in — the moment you open it. The script puts an apostrophe in front of any value like that, which is how Sheets is told "this is text". It does not show in the cell, it survives a download to Excel, and the formula bar shows you exactly what the person actually typed. If you see one, that row is worth a look. |
+| A long value ends in **…** | Capped at 300 characters (6,000 for `raw`). A device cannot decide how big a cell in your sheet is. |
+| Only the newest rows are checked for duplicates | The script looks back 3,000 rows when deciding whether an event has already been written. A duplicate only ever comes from a phone that delivered a row and lost the reply, so it is minutes old, never 3,000 events old — and checking every id ever written would make each new sign-up slower than the last. |
 
 And for automatic activation (Part 4):
 
