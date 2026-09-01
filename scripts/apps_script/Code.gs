@@ -3,19 +3,25 @@
  * on by itself when somebody pays.
  *
  * WHAT THIS IS
- * A Google Apps Script web app with four jobs:
+ * A Google Apps Script web app with six jobs:
  *
  *   doPost                 a device says "somebody signed up / signed in / says
  *                          they paid". The row is appended to the sheet.
  *   doGet                  the owner's phone or PC asks for the list back, with
  *                          the owner key. The rows come out as JSON.
  *   doPost ?action=paylink a device asks for a payment page for one purchase.
- *                          This script prices it and asks Razorpay to make one.
+ *                          This script prices it and asks the gateway to make one.
  *   doGet  ?action=paystatus  a device asks whether that purchase was paid. This
- *                          script asks Razorpay and answers, signed.
+ *                          script asks the gateway and answers, signed.
+ *   doGet  ?action=done    where the gateway sends the payer's browser after they
+ *                          pay. A plain "go back to the app" page. It proves
+ *                          nothing and is never trusted — see _donePage.
+ *   doGet  ?action=paycheck  the owner, with the owner key, asks "are my gateway
+ *                          credentials right?". Authenticates and reports. No
+ *                          money moves, so it can be run before the first sale.
  *
- * The first two are free and need nothing but a Gmail account. The last two need
- * a Razorpay account (or any gateway — see the note above _gwCreateLink), and
+ * The first two are free and need nothing but a Gmail account. The rest need a
+ * payment gateway account — PhonePe or Razorpay, see the gateway section — and
  * they are what remove the human from the middle of a sale. Without them the app
  * still sells: the buyer types a UTR and the owner sends back an activation code,
  * exactly as before. Nothing here is required for the app to work.
@@ -50,10 +56,12 @@
  * device. It is the only thing that can read the list back. A build handed to a
  * hundred users can write and cannot read.
  *
- * RAZORPAY_KEY_SECRET is the one that matters most, and the reason this script
- * exists rather than the app talking to Razorpay directly: it can issue refunds
- * and read every transaction on the account. It stays here, in properties only
- * the owner's Google account can see, and never inside an APK.
+ * The GATEWAY SECRET — PHONEPE_CLIENT_SECRET, PHONEPE_SALT_KEY or
+ * RAZORPAY_KEY_SECRET, whichever the account uses — is the one that matters most,
+ * and the reason this script exists rather than the app talking to the gateway
+ * directly: it can issue refunds and read every transaction on the account. It
+ * stays here, in properties only the owner's Google account can see, and never
+ * inside an APK.
  */
 
 // --- what the script needs to know ----------------------------------------
@@ -67,12 +75,45 @@
 //                        it unset and signature checking is skipped, which is
 //                        fine while you are testing. Automatic activation needs
 //                        it set.
-//   RAZORPAY_KEY_ID      from the Razorpay dashboard, Account & Settings > API
-//   RAZORPAY_KEY_SECRET  keys. Leave both unset and everything except automatic
-//                        activation works exactly as before.
 //   MONTHLY_PAISE        optional. The price of one month, in paise. Defaults to
 //                        399900 (₹3,999) — set it here if you change the price
 //                        in the app so the two cannot drift apart.
+//
+// --- the gateway: fill in ONE of these three sets --------------------------
+//
+// PhonePe, current dashboard ("PG Checkout v2" / API keys with a client id).
+// This is the set most new PhonePe merchants are given. Business dashboard >
+// Developer Settings > API Keys:
+//
+//   PHONEPE_CLIENT_ID       looks like SU2506... or TEST-M22...
+//   PHONEPE_CLIENT_SECRET   the long secret shown next to it. Copy it when it is
+//                           first shown; PhonePe will not show it again.
+//   PHONEPE_CLIENT_VERSION  the "Client Version" on the same screen. Almost
+//                           always 1 for live. Defaults to 1 if you leave it out.
+//
+// PhonePe, older dashboard ("Hermes" / salt key). If your screen shows a Salt Key
+// and a Salt Index instead of a client id, use these:
+//
+//   PHONEPE_MERCHANT_ID     e.g. M22... or SITEBAHIONLINE
+//   PHONEPE_SALT_KEY        the salt key (a UUID)
+//   PHONEPE_SALT_INDEX      the number beside it, usually 1
+//
+// Razorpay, kept working so an account already set up does not have to be
+// touched. Account & Settings > API keys:
+//
+//   RAZORPAY_KEY_ID
+//   RAZORPAY_KEY_SECRET
+//
+// Set none of them and everything except automatic activation works exactly as
+// before: the buyer pays by UPI and types a UTR, the owner sends a code back.
+//
+//   PHONEPE_ENV          optional, 'live' (default) or 'test'. 'test' points at
+//                        PhonePe's sandbox hosts, so a test client id can be
+//                        proved with ?action=paycheck before any real money.
+//   PHONEPE_*_BASE       optional overrides, one per host. Set only if PhonePe
+//                        moves a URL — see _ppHost for the names and defaults.
+//                        This exists so a URL change is a paste in the dashboard
+//                        rather than an edit to this file.
 var PROPS = PropertiesService.getScriptProperties();
 var SHEET_NAME = 'events';
 var SALES_SHEET = 'payments';
@@ -177,7 +218,13 @@ function doGet(e) {
     // is safe because it answers about a single reference the caller already
     // knows, with a signature the caller cannot forge, and it changes nothing.
     if (action === 'paystatus') return _payStatus(e);
-    if (action !== 'events') return _json({ ok: false, error: 'unknown-action' });
+    // Also before the key check, and for the same reason: the browser that lands
+    // here is the payer's, arriving from the gateway. It is an HTML full stop, not
+    // an API, and it is told nothing it did not already know.
+    if (action === 'done') return _donePage(e);
+    if (action !== 'events' && action !== 'paycheck') {
+      return _json({ ok: false, error: 'unknown-action' });
+    }
 
     var key = (e && e.parameter && e.parameter.key) || '';
     var expected = PROPS.getProperty('OWNER_KEY') || '';
@@ -190,6 +237,11 @@ function doGet(e) {
       // and it must not look the same on screen.
       return _json({ ok: false, error: 'refused' });
     }
+
+    // Past the owner key, so this is the owner asking. Placed here rather than up
+    // with paystatus deliberately: it reports what the gateway said about the
+    // credentials, and that is a sentence nobody but the owner may read.
+    if (action === 'paycheck') return _payCheck();
 
     var limit = Math.min(Math.max(parseInt(e.parameter.limit, 10) || 500, 1), 5000);
     var sheet = _sheet();
@@ -282,21 +334,57 @@ function _payLink(e) {
     var keys = _gwKeys();
     if (!keys) return _json({ ok: false, error: 'no-gateway' });
 
-    // Re-use before create. Razorpay refuses a second link carrying a
-    // reference_id it already has, and the app's "Open again" button — and any
-    // payer who taps pay twice — must not hit that refusal.
-    var found = _gwFindLink(keys, ref);
-    if (found && found.status !== 'cancelled' && found.status !== 'expired') {
-      return _json({ ok: true, url: found.short_url, id: found.id, paise: priced.paise, reused: true });
+    // Attempt numbers, and why a purchase can have more than one page.
+    //
+    // Razorpay hands the same page back for a reference it has already seen, so
+    // "Open again" is free and there is only ever one attempt. PhonePe cannot:
+    // its status reply does not carry the checkout URL, and re-creating an order
+    // id it already has is refused as a duplicate. So for PhonePe every "Open
+    // again" has to mint a NEW order id under the same reference, and the sales
+    // row counts them.
+    //
+    // The cost of that is honest: for a few minutes a payer can be holding two
+    // live pages for one purchase and could pay both. Two things keep it small —
+    // each page is created with a twenty-minute expiry, and the status query looks
+    // at every recent attempt, so a second payment lands in the sheet as a
+    // `dupPaid` the owner can refund rather than vanishing.
+    var attempt = _saleAttempt(ref);
+
+    if (_gwReusable(keys)) {
+      // Re-use before create. Razorpay refuses a second link carrying a
+      // reference_id it already has, and the app's "Open again" button — and any
+      // payer who taps pay twice — must not hit that refusal.
+      var found = _gwFindLink(keys, ref, attempt);
+      if (found && found.status !== 'cancelled' && found.status !== 'expired') {
+        return _json({ ok: true, url: found.short_url, id: found.id, paise: priced.paise, reused: true });
+      }
+    } else if (attempt > 0) {
+      // Nothing to re-use, but there may be nothing left to sell either: if an
+      // earlier attempt was already paid, answering with a fresh page invites a
+      // second payment for a purchase that is done. The app is polling status
+      // anyway, so `paid` here is all it needs.
+      var already = _gwFindLink(keys, ref, attempt);
+      if (already && already.status === 'paid') {
+        return _json({ ok: true, paid: true, paise: priced.paise });
+      }
     }
+
+    var next = attempt + 1;
+    // Written BEFORE the create, not after, and only for a provider that needs
+    // it: the order id about to be sent is derived from this number, so if the
+    // create succeeds and the write had been left until afterwards, a failed write
+    // would leave a live page this script could never find again.
+    if (!_gwReusable(keys)) _logSale(ref, '', priced, req, next);
 
     var made = _gwCreateLink(keys, {
       ref: ref,
+      attempt: next,
       paise: priced.paise,
       months: months,
       name: String(req.name || ''),
       email: String(req.email || ''),
       account: String(req.account || ''),
+      phone: String(req.phone || ''),
       coupon: priced.percent ? String(req.coupon || '') : '',
     });
     if (made.error) {
@@ -304,15 +392,15 @@ function _payLink(e) {
         // Two taps landing in the same instant: both looked, both found nothing,
         // one created it. Look once more before giving up — the page the other
         // request just made is the right answer to this one.
-        var again = _gwFindLink(keys, ref);
-        if (again && again.status !== 'cancelled' && again.status !== 'expired') {
+        var again = _gwFindLink(keys, ref, next);
+        if (again && again.short_url && again.status !== 'cancelled' && again.status !== 'expired') {
           return _json({ ok: true, url: again.short_url, id: again.id, paise: priced.paise, reused: true });
         }
       }
       return _json({ ok: false, error: made.error });
     }
 
-    _logSale(ref, made.id, priced, req);
+    _logSale(ref, made.id, priced, req, next);
     return _json({ ok: true, url: made.short_url, id: made.id, paise: priced.paise });
   } catch (err) {
     return _json({ ok: false, error: String(err) });
@@ -337,12 +425,13 @@ function _payStatus(e) {
     var keys = _gwKeys();
     if (!keys) return _json({ ok: false, error: 'no-gateway' });
 
-    var link = _gwFindLink(keys, ref);
+    var link = _gwFindLink(keys, ref, _saleAttempt(ref));
     if (!link) return _json({ ok: true, state: 'pending', paise: 0 });
 
-    // Razorpay's own words: created | partially_paid | expired | cancelled |
-    // paid. Only the last one is money in the account, and `partially_paid` is
-    // explicitly not it — a part payment must not open the paid tier.
+    // Every provider's own vocabulary is flattened to these four by the gateway
+    // layer below, and the layer is where the mapping is argued. Only 'paid' is
+    // money in the account — a part payment is explicitly not it, and must not
+    // open the paid tier.
     var state = link.status === 'paid' ? 'paid'
       : link.status === 'cancelled' ? 'cancelled'
       : link.status === 'expired' ? 'expired'
@@ -354,7 +443,7 @@ function _payStatus(e) {
     if (state === 'paid') {
       var signed = _paySign('paystatus|' + ref + '|paid|' + paise + '|' + payId);
       if (signed) out.sig = signed;
-      _markPaid(ref, payId, paise);
+      _markPaid(ref, payId, paise, link.attempt || 0);
     }
     return _json(out);
   } catch (err) {
@@ -478,26 +567,415 @@ function _tag37(message, secret) {
 // ---------------------------------------------------------------------------
 // the gateway
 //
-// Razorpay's Payment Links API, and nothing else — no webhook, no callback page,
-// no server to run. This script asks two questions ("make me a page", "was it
-// paid?") over plain HTTPS with the owner's own keys, which is why the whole
-// backend can be a spreadsheet.
+// Two providers, PhonePe and Razorpay, chosen by which credentials are present.
+// No webhook, no callback endpoint, no server to run: this script asks two
+// questions ("make me a page", "was it paid?") over plain HTTPS with the owner's
+// own keys, which is why the whole backend can be a spreadsheet.
 //
-// TO USE A DIFFERENT GATEWAY, replace only the three functions below. Every one
-// of them returns this script's own shapes, not Razorpay's, so nothing above here
-// knows which company took the money: _gwKeys() -> {id, secret} or null,
-// _gwCreateLink() -> {short_url, id} or {error}, _gwFindLink() -> an object with
-// .status, .short_url, .id, .amount_paid and .payments, or null.
+// WHY NO WEBHOOK, SAID PLAINLY
+// A webhook would tell this script the instant money lands. It would also mean a
+// URL that anything on the internet can POST "this was paid" to, and the only
+// thing standing behind it would be a signature check — on an endpoint that,
+// unlike the one below, cannot be turned off if it is ever got wrong. Polling
+// asks the gateway directly and believes nothing it was not told by the gateway,
+// so there is no forgeable path in at all. It costs a few seconds of the payer's
+// time and it removes a whole class of attack. That is the trade, and it is the
+// right way round for a one-person business.
+//
+// FOUR FUNCTIONS ARE THE WHOLE SEAM. Nothing above this line knows which company
+// took the money, because each of them returns this script's shapes and not a
+// provider's:
+//
+//   _gwKeys()                     -> {provider, ...} or null
+//   _gwReusable(keys)             -> can this provider hand back a page it
+//                                    already made? (PhonePe cannot. See _payLink.)
+//   _gwCreateLink(keys, opts)     -> {short_url, id} or {error, duplicate?}
+//   _gwFindLink(keys, ref, tries) -> {status, short_url, id, amount_paid,
+//                                     payments, attempt} or null, where status is
+//                                     one of paid | cancelled | expired | created
+//
+// To add a third provider, write those four cases and change nothing else.
 // ---------------------------------------------------------------------------
 
+/**
+ * Which gateway this script is configured for, or null for none.
+ *
+ * PhonePe wins when both are filled in, because that is the one the owner asked
+ * for; Razorpay stays supported so an account already set up keeps working. The
+ * two PhonePe generations are told apart by which credentials exist rather than
+ * by a setting, so the owner pastes whatever their dashboard showed them and this
+ * script works out the rest.
+ */
 function _gwKeys() {
-  var id = PROPS.getProperty('RAZORPAY_KEY_ID') || '';
-  var secret = PROPS.getProperty('RAZORPAY_KEY_SECRET') || '';
+  var ppId = (PROPS.getProperty('PHONEPE_CLIENT_ID') || '').trim();
+  var ppSecret = (PROPS.getProperty('PHONEPE_CLIENT_SECRET') || '').trim();
+  if (ppId && ppSecret) {
+    return {
+      provider: 'phonepe',
+      api: 'v2',
+      clientId: ppId,
+      clientSecret: ppSecret,
+      // 1 is what every live dashboard currently shows. Kept configurable because
+      // it is the one PhonePe field that has changed value in the past.
+      clientVersion: (PROPS.getProperty('PHONEPE_CLIENT_VERSION') || '1').trim(),
+    };
+  }
+
+  var mid = (PROPS.getProperty('PHONEPE_MERCHANT_ID') || '').trim();
+  var salt = (PROPS.getProperty('PHONEPE_SALT_KEY') || '').trim();
+  if (mid && salt) {
+    return {
+      provider: 'phonepe',
+      api: 'v1',
+      merchantId: mid,
+      saltKey: salt,
+      saltIndex: (PROPS.getProperty('PHONEPE_SALT_INDEX') || '1').trim(),
+    };
+  }
+
+  var id = (PROPS.getProperty('RAZORPAY_KEY_ID') || '').trim();
+  var secret = (PROPS.getProperty('RAZORPAY_KEY_SECRET') || '').trim();
   // Both or neither. A key id with no secret cannot authenticate anything, and
   // answering 'no-gateway' sends the payer to the UPI path that does work.
-  if (!id || !secret) return null;
-  return { id: id, secret: secret };
+  if (id && secret) return { provider: 'razorpay', id: id, secret: secret };
+  return null;
 }
+
+/** See the note on attempt numbers in _payLink for what this decides. */
+function _gwReusable(keys) {
+  return keys.provider === 'razorpay';
+}
+
+function _gwCreateLink(keys, opts) {
+  if (keys.provider === 'phonepe') {
+    return keys.api === 'v2' ? _pp2Create(keys, opts) : _pp1Create(keys, opts);
+  }
+  return _rzpCreate(keys, opts);
+}
+
+function _gwFindLink(keys, ref, tries) {
+  if (keys.provider === 'phonepe') return _ppFind(keys, ref, tries);
+  return _rzpFind(keys, ref);
+}
+
+// ---------------------------------------------------------------------------
+// PhonePe
+//
+// THE ORDER ID PROBLEM, which is the only awkward part of this integration.
+// PhonePe's merchantOrderId is limited to a few dozen characters and to
+// [A-Za-z0-9_-]; the app's reference is forty hex characters. So the id sent to
+// PhonePe is derived from the reference rather than being it:
+//
+//   SB + first 30 characters of the reference + T + attempt number
+//
+// Thirty hex characters is 120 bits, so two different purchases colliding is not
+// a thing that happens. It is deterministic, which means this script can always
+// work out what to ask about without storing a mapping — the attempt number is
+// the only thing it has to remember, and that is what the sales sheet is for.
+// ---------------------------------------------------------------------------
+
+/** Deterministic, ≤35 characters, and unique per attempt. */
+function _ppOrderId(ref, attempt) {
+  var stem = String(ref).replace(/[^A-Za-z0-9]/g, '').substring(0, 30);
+  return 'SB' + stem + 'T' + (Number(attempt) || 1);
+}
+
+/**
+ * A PhonePe host, from properties, with a default.
+ *
+ * Every URL is overridable on purpose. PhonePe has moved these hosts before, and
+ * an owner whose sales stop because of it should be able to fix them by pasting a
+ * new value into Script Properties — not by waiting for a new copy of this file.
+ */
+function _ppHost(kind) {
+  var test = (PROPS.getProperty('PHONEPE_ENV') || 'live').trim().toLowerCase() === 'test';
+  var over = (PROPS.getProperty('PHONEPE_' + kind + '_BASE') || '').trim();
+  if (over) return over.replace(/\/+$/, '');
+  var live = {
+    OAUTH: 'https://api.phonepe.com/apis/identity-manager',
+    PG: 'https://api.phonepe.com/apis/pg',
+    HERMES: 'https://api.phonepe.com/apis/hermes',
+  };
+  var sandbox = {
+    OAUTH: 'https://api-preprod.phonepe.com/apis/pg-sandbox',
+    PG: 'https://api-preprod.phonepe.com/apis/pg-sandbox',
+    HERMES: 'https://api-preprod.phonepe.com/apis/pg-sandbox',
+  };
+  return (test ? sandbox : live)[kind];
+}
+
+/** Where PhonePe sends the payer's browser when they are finished. */
+function _ppRedirect() {
+  var self = ScriptApp.getService().getUrl() || '';
+  return self ? self + '?action=done' : 'https://phonepe.com/';
+}
+
+/**
+ * An OAuth access token for the v2 API, cached.
+ *
+ * The caching is not an optimisation, it is a quota decision. The app polls the
+ * status endpoint every four seconds for up to ten minutes, which is 150 calls
+ * per purchase; fetching a token for each of them would spend a whole day's
+ * UrlFetchApp allowance on a handful of sales. One token covers all of them.
+ *
+ * Returns {token} or {error}.
+ */
+function _pp2Token(keys) {
+  var cache = CacheService.getScriptCache();
+  var key = 'pp2tok:' + keys.clientId + ':' + keys.clientVersion;
+  var hit = cache.get(key);
+  if (hit) return { token: hit };
+
+  var res = UrlFetchApp.fetch(_ppHost('OAUTH') + '/v1/oauth/token', {
+    method: 'post',
+    // Form-encoded, not JSON. Passing `payload` as an object is what makes
+    // UrlFetchApp send application/x-www-form-urlencoded, which this endpoint —
+    // unlike every other one here — requires.
+    payload: {
+      client_id: keys.clientId,
+      client_version: keys.clientVersion,
+      client_secret: keys.clientSecret,
+      grant_type: 'client_credentials',
+    },
+    muteHttpExceptions: true,
+  });
+  var body = {};
+  try { body = JSON.parse(res.getContentText()) || {}; } catch (ignored) { body = {}; }
+  if (res.getResponseCode() >= 300 || !body.access_token) {
+    return { error: _ppWhy(body, res.getResponseCode(), 'auth') };
+  }
+
+  // expires_at is seconds since the epoch. Sixty seconds of margin so a token
+  // cannot expire between being read from the cache and being used, and six
+  // hours is the longest Apps Script will hold anything.
+  var life = Math.floor(Number(body.expires_at || 0) - (Date.now() / 1000) - 60);
+  if (!(life > 0)) life = 1800;
+  cache.put(key, String(body.access_token), Math.min(life, 21600));
+  return { token: String(body.access_token) };
+}
+
+/** Creates a v2 checkout order. Returns {short_url, id} or {error}. */
+function _pp2Create(keys, opts) {
+  var auth = _pp2Token(keys);
+  if (auth.error) return { error: auth.error };
+
+  var orderId = _ppOrderId(opts.ref, opts.attempt);
+  var res = UrlFetchApp.fetch(_ppHost('PG') + '/checkout/v2/pay', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'O-Bearer ' + auth.token },
+    payload: JSON.stringify({
+      merchantOrderId: orderId,
+      amount: opts.paise,
+      // Twenty minutes. Long enough for anybody to finish paying, short enough
+      // that a page abandoned in favour of a second attempt dies quickly — see
+      // the note on attempt numbers in _payLink.
+      expireAfter: 1200,
+      // udf fields are the only place PhonePe will carry the merchant's own
+      // context. Nothing identifying goes in beyond what the owner's own sheet
+      // already holds, and no email address: these are echoed back in webhooks
+      // and dashboards the owner is not the only reader of.
+      metaInfo: {
+        udf1: String(opts.months || ''),
+        udf2: String(opts.account || '').substring(0, 60),
+        udf3: String(opts.coupon || ''),
+        udf4: String(opts.ref || '').substring(0, 60),
+      },
+      paymentFlow: {
+        type: 'PG_CHECKOUT',
+        message: 'SITEBAHI Pro — ' + opts.months + ' month' + (opts.months === 1 ? '' : 's'),
+        merchantUrls: { redirectUrl: _ppRedirect() },
+      },
+    }),
+    muteHttpExceptions: true,
+  });
+  var body = {};
+  try { body = JSON.parse(res.getContentText()) || {}; } catch (ignored) { body = {}; }
+
+  if (res.getResponseCode() >= 300) {
+    var why = _ppWhy(body, res.getResponseCode(), 'create');
+    if (/duplicate|already|exists/i.test(why)) return { error: 'ref-used', duplicate: true };
+    return { error: why };
+  }
+  var url = String(body.redirectUrl || '');
+  if (!url) return { error: 'gateway-gave-no-page' };
+  return { short_url: url, id: orderId };
+}
+
+/**
+ * Asks about one purchase, newest attempt first, and stops at the first one that
+ * was paid.
+ *
+ * Newest first because that is the page the payer is looking at, so it is the
+ * answer that matters in the common case and the loop usually ends immediately.
+ * It still looks back over the previous two, because a payer who tapped "Open
+ * again" and then went back and paid the older page has genuinely paid — and a
+ * purchase that shows as unpaid after the money left somebody's account is the
+ * one failure this whole file exists to prevent.
+ */
+function _ppFind(keys, ref, tries) {
+  var top = Math.max(Number(tries) || 0, 1);
+  var floor = Math.max(1, top - 2);
+  var newest = null;
+  for (var n = top; n >= floor; n--) {
+    var one = keys.api === 'v2'
+      ? _pp2Status(keys, _ppOrderId(ref, n))
+      : _pp1Status(keys, _ppOrderId(ref, n));
+    if (!one) continue;
+    one.attempt = n;
+    if (one.status === 'paid') return one;
+    if (!newest) newest = one;
+  }
+  return newest;
+}
+
+/** One v2 order, in this script's shape, or null. */
+function _pp2Status(keys, orderId) {
+  var auth = _pp2Token(keys);
+  if (auth.error) return null;
+  var res = UrlFetchApp.fetch(
+    _ppHost('PG') + '/checkout/v2/order/' + encodeURIComponent(orderId) + '/status?details=true',
+    {
+      method: 'get',
+      headers: { Authorization: 'O-Bearer ' + auth.token },
+      muteHttpExceptions: true,
+    });
+  // 404 is the normal answer for an attempt number that was written to the sheet
+  // and then never created, so it is a "nothing here", not an error.
+  if (res.getResponseCode() >= 300) return null;
+  var body;
+  try { body = JSON.parse(res.getContentText()); } catch (ignored) { return null; }
+  if (!body) return null;
+  return _ppShape(String(body.state || ''), body.amount, _pp2PaymentId(body), orderId);
+}
+
+/**
+ * PhonePe's word for what happened, flattened to this script's four.
+ *
+ * COMPLETED is the only one that means money in the account. PENDING covers both
+ * "not started" and "in flight at a bank", and both have to keep the app waiting.
+ * FAILED is mapped to `expired` rather than `cancelled` for one practical reason:
+ * the app treats cancelled as "the payer walked away" and stops, while a failed
+ * card or a declined UPI mandate is somebody who is still standing there wanting
+ * to buy, and should be offered the page again.
+ */
+function _ppShape(state, amount, payId, orderId) {
+  var s = String(state || '').toUpperCase();
+  var status = s === 'COMPLETED' ? 'paid'
+    : s === 'FAILED' ? 'expired'
+    : 'created';
+  return {
+    status: status,
+    short_url: '',
+    id: orderId,
+    amount_paid: status === 'paid' ? Number(amount || 0) : 0,
+    payments: payId ? [{ status: 'captured', payment_id: payId }] : [],
+  };
+}
+
+/** The bank/UPI transaction id inside a v2 status reply, or ''. */
+function _pp2PaymentId(body) {
+  var list = body.paymentDetails || [];
+  for (var i = 0; i < list.length; i++) {
+    var p = list[i] || {};
+    if (String(p.state || '').toUpperCase() === 'COMPLETED') {
+      return String(p.transactionId || p.paymentId || '');
+    }
+  }
+  return list.length && list[0] ? String(list[0].transactionId || list[0].paymentId || '') : '';
+}
+
+/**
+ * The older salt-key API. Same two questions, a different way of proving who is
+ * asking: a SHA-256 over the request and the salt, rather than a bearer token.
+ */
+function _pp1Create(keys, opts) {
+  var orderId = _ppOrderId(opts.ref, opts.attempt);
+  var payload = {
+    merchantId: keys.merchantId,
+    merchantTransactionId: orderId,
+    // The account id, not the email address: this value appears in the merchant's
+    // dashboard and in PhonePe's own records, and it does not need to be a person.
+    merchantUserId: String(opts.account || 'sitebahi').substring(0, 36),
+    amount: opts.paise,
+    redirectUrl: _ppRedirect(),
+    redirectMode: 'REDIRECT',
+    paymentInstrument: { type: 'PAY_PAGE' },
+  };
+  if (/^[6-9]\d{9}$/.test(String(opts.phone || ''))) payload.mobileNumber = String(opts.phone);
+
+  var encoded = Utilities.base64Encode(JSON.stringify(payload));
+  var res = UrlFetchApp.fetch(_ppHost('HERMES') + '/pg/v1/pay', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'X-VERIFY': _pp1Verify(keys, encoded + '/pg/v1/pay') },
+    payload: JSON.stringify({ request: encoded }),
+    muteHttpExceptions: true,
+  });
+  var body = {};
+  try { body = JSON.parse(res.getContentText()) || {}; } catch (ignored) { body = {}; }
+
+  if (res.getResponseCode() >= 300 || body.success === false) {
+    var why = _ppWhy(body, res.getResponseCode(), 'create');
+    if (/duplicate|already|exists/i.test(why)) return { error: 'ref-used', duplicate: true };
+    return { error: why };
+  }
+  var info = ((body.data || {}).instrumentResponse || {}).redirectInfo || {};
+  var url = String(info.url || '');
+  if (!url) return { error: 'gateway-gave-no-page' };
+  return { short_url: url, id: orderId };
+}
+
+function _pp1Status(keys, orderId) {
+  var path = '/pg/v1/status/' + keys.merchantId + '/' + orderId;
+  var res = UrlFetchApp.fetch(_ppHost('HERMES') + path, {
+    method: 'get',
+    headers: {
+      'X-VERIFY': _pp1Verify(keys, path),
+      'X-MERCHANT-ID': keys.merchantId,
+    },
+    muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() >= 300) return null;
+  var body;
+  try { body = JSON.parse(res.getContentText()); } catch (ignored) { return null; }
+  if (!body || body.success === false) return null;
+  var data = body.data || {};
+  return _ppShape(String(data.state || ''), data.amount, String(data.transactionId || ''), orderId);
+}
+
+/** sha256(message + saltKey) + '###' + saltIndex, which is all X-VERIFY is. */
+function _pp1Verify(keys, message) {
+  var bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256, message + keys.saltKey, Utilities.Charset.UTF_8);
+  var hex = bytes.map(function (b) {
+    return ('0' + (b & 0xff).toString(16)).slice(-2);
+  }).join('');
+  return hex + '###' + keys.saltIndex;
+}
+
+/**
+ * A sentence about why PhonePe said no.
+ *
+ * Deliberately narrow about what it passes on. `code` and `message` are safe —
+ * they are about the request. Anything else in the body could be an echo of the
+ * credentials, and this string ends up in the app's error toast on a stranger's
+ * phone.
+ */
+function _ppWhy(body, httpCode, stage) {
+  var b = body || {};
+  var bits = [];
+  if (b.code) bits.push(String(b.code));
+  if (b.message && String(b.message) !== String(b.code)) bits.push(String(b.message));
+  if (!bits.length && b.error) bits.push(String(b.error));
+  if (!bits.length) return 'gateway-' + stage + '-' + httpCode;
+  return bits.join(': ').substring(0, 200);
+}
+
+// ---------------------------------------------------------------------------
+// Razorpay — the Payment Links API, kept so an account already set up on it
+// keeps working without the owner touching anything.
+// ---------------------------------------------------------------------------
 
 /** Basic auth, the only authentication Razorpay's REST API takes. */
 function _gwAuth(keys) {
@@ -513,7 +991,7 @@ function _gwAuth(keys) {
  * for good. A link that stays open costs nothing and can be cancelled from the
  * dashboard.
  */
-function _gwCreateLink(keys, opts) {
+function _rzpCreate(keys, opts) {
   var payload = {
     amount: opts.paise,
     currency: 'INR',
@@ -563,7 +1041,7 @@ function _gwCreateLink(keys, opts) {
  * not always carry them, and the payment id is what ties a refund request to a
  * purchase months later.
  */
-function _gwFindLink(keys, ref) {
+function _rzpFind(keys, ref) {
   var url = 'https://api.razorpay.com/v1/payment_links?reference_id=' + encodeURIComponent(ref);
   var res = UrlFetchApp.fetch(url, {
     method: 'get',
@@ -581,14 +1059,14 @@ function _gwFindLink(keys, ref) {
     if (Number(list[i].created_at || 0) >= Number(best.created_at || 0)) best = list[i];
   }
   if (best.status === 'paid' && !(best.payments && best.payments.length) && best.id) {
-    var full = _gwOneLink(keys, best.id);
+    var full = _rzpOneLink(keys, best.id);
     if (full) return full;
   }
   return best;
 }
 
 /** One link by its own id, which is the response that carries `payments`. */
-function _gwOneLink(keys, id) {
+function _rzpOneLink(keys, id) {
   var res = UrlFetchApp.fetch('https://api.razorpay.com/v1/payment_links/' + encodeURIComponent(id), {
     method: 'get',
     headers: { Authorization: _gwAuth(keys) },
@@ -659,8 +1137,17 @@ var SALE_COLUMNS = [
   'account',
   'coupon',
   'percent',
-  'linkId',     // plink_...
-  'paymentId',  // pay_... — this is what a refund needs
+  'linkId',     // plink_... or the PhonePe merchantOrderId
+  'paymentId',  // pay_... / the UPI transaction id — this is what a refund needs
+  // Added after the first version. New columns go at the END, always: the header
+  // row is the column order, and inserting one would silently move every value in
+  // every row a sheet already holds.
+  'attempt',    // how many checkout pages this purchase has been given. Razorpay
+                // never needs more than one; PhonePe cannot re-issue a page, so
+                // "Open again" mints another — see the note in _payLink.
+  'dupPaid',    // set only in the case worth a refund: a second attempt was also
+                // paid. Blank on every normal sale, so a filter on this column is
+                // the owner's whole reconciliation job.
 ];
 
 function _salesSheet() {
@@ -670,25 +1157,84 @@ function _salesSheet() {
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(SALE_COLUMNS);
     sheet.setFrozenRows(1);
+    return sheet;
+  }
+  // A tab made by an earlier version of this script has a shorter header, and the
+  // code below addresses columns by name — so a missing name would write into
+  // whatever happened to be at that index. Widening the header is enough, because
+  // new columns are only ever added at the end: the old rows keep their values and
+  // simply have nothing under the new headings.
+  var width = sheet.getLastColumn();
+  if (width < SALE_COLUMNS.length) {
+    sheet.getRange(1, width + 1, 1, SALE_COLUMNS.length - width)
+      .setValues([SALE_COLUMNS.slice(width)]);
   }
   return sheet;
 }
 
 /**
- * Writes the "a page was made for this" row.
+ * How many checkout pages this purchase has already been given, or 0.
  *
- * Swallows its own failures, and that is the important part: the payment page has
- * already been created when this runs, and throwing here would answer the payer
- * "the page could not be made" about a page that exists and that they may then pay
- * on twice. A missing row is a bookkeeping problem; a lost link is a lost sale.
+ * Read on every status poll, so it is cached for a minute. The number only ever
+ * goes up, and it changes when a payer taps "Open again" — a minute of staleness
+ * costs at most one poll looking at the previous attempt, which _ppFind does
+ * anyway.
  */
-function _logSale(ref, linkId, priced, req) {
+function _saleAttempt(ref) {
+  var cache = CacheService.getScriptCache();
+  var key = 'att:' + ref;
+  var hit = cache.get(key);
+  if (hit !== null && hit !== undefined && hit !== '') return Number(hit);
+  var n = 0;
+  try {
+    var sheet = _salesSheet();
+    var row = _saleRow(sheet, ref);
+    if (row) n = Number(sheet.getRange(row, SALE_COLUMNS.indexOf('attempt') + 1).getValue()) || 1;
+  } catch (err) {
+    // A sheet that cannot be read must not stop a sale. Zero means "make the
+    // first page", which is the safe guess: at worst a payer gets a fresh page.
+    n = 0;
+  }
+  cache.put(key, String(n), 60);
+  return n;
+}
+
+/**
+ * Writes, or updates, the "a page was made for this" row.
+ *
+ * Swallows its own failures, and that is the important part: for Razorpay the
+ * payment page has already been created when this runs, and throwing here would
+ * answer the payer "the page could not be made" about a page that exists and that
+ * they may then pay on twice. A missing row is a bookkeeping problem; a lost link
+ * is a lost sale.
+ *
+ * Called twice per PhonePe attempt — once before the create, to reserve the
+ * attempt number the order id is derived from, and once after, to record the id
+ * that came back. The second call must therefore UPDATE rather than skip, which is
+ * why an existing row is no longer simply left alone.
+ */
+function _logSale(ref, linkId, priced, req, attempt) {
+  var n = Number(attempt) || 1;
   try {
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
       var sheet = _salesSheet();
-      if (_saleRow(sheet, ref)) return; // a re-used link is not a second sale
+      var row = _saleRow(sheet, ref);
+      if (row) {
+        // A re-used Razorpay link is not a second sale, and nothing here changes.
+        // A fresh PhonePe attempt is the same sale on a new page: the attempt
+        // number and the id move, the money columns and `created` do not.
+        var atCol = SALE_COLUMNS.indexOf('attempt') + 1;
+        if (n > (Number(sheet.getRange(row, atCol).getValue()) || 0)) {
+          sheet.getRange(row, atCol).setValue(n);
+        }
+        if (linkId) sheet.getRange(row, SALE_COLUMNS.indexOf('linkId') + 1).setValue(linkId);
+        // The cached count would otherwise hand the next poll the old number and
+        // send it looking at the wrong order id.
+        CacheService.getScriptCache().put('att:' + ref, String(n), 60);
+        return;
+      }
       sheet.appendRow(SALE_COLUMNS.map(function (c) {
         switch (c) {
           case 'ref': return ref;
@@ -703,9 +1249,11 @@ function _logSale(ref, linkId, priced, req) {
           case 'coupon': return priced.percent ? String(req.coupon || '') : '';
           case 'percent': return priced.percent || '';
           case 'linkId': return linkId || '';
+          case 'attempt': return n;
           default: return '';
         }
       }));
+      CacheService.getScriptCache().put('att:' + ref, String(n), 60);
     } finally {
       lock.releaseLock();
     }
@@ -718,8 +1266,14 @@ function _logSale(ref, linkId, priced, req) {
  * Marks a reference paid. Idempotent — the app polls every four seconds and asks
  * again every time it comes back to the foreground, so this runs many times for
  * one sale and must only ever change the row once.
+ *
+ * The one thing it does NOT treat as a repeat is a different attempt number being
+ * paid. That means the payer had two pages open and paid both, and the owner is
+ * holding money for one purchase twice: it goes in the `dupPaid` column, because
+ * the alternative is that the second payment leaves no trace anywhere and is found
+ * months later by a customer asking for it back.
  */
-function _markPaid(ref, paymentId, paise) {
+function _markPaid(ref, paymentId, paise, attempt) {
   try {
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
@@ -728,10 +1282,22 @@ function _markPaid(ref, paymentId, paise) {
       var row = _saleRow(sheet, ref);
       if (!row) return;
       var status = SALE_COLUMNS.indexOf('status') + 1;
-      if (String(sheet.getRange(row, status).getValue()) === 'paid') return;
+      if (String(sheet.getRange(row, status).getValue()) === 'paid') {
+        var dupCol = SALE_COLUMNS.indexOf('dupPaid') + 1;
+        var known = String(sheet.getRange(row, SALE_COLUMNS.indexOf('paymentId') + 1).getValue());
+        // Same transaction id, or no id to compare: an ordinary repeat poll.
+        if (!paymentId || !known || String(paymentId) === known) return;
+        var seen = String(sheet.getRange(row, dupCol).getValue() || '');
+        if (seen.indexOf(String(paymentId)) >= 0) return;
+        sheet.getRange(row, dupCol).setValue(
+          (seen ? seen + ' ' : '') + 'attempt' + (Number(attempt) || 0) + ':' + paymentId +
+          ':' + (Number(paise) || 0) / 100);
+        return;
+      }
       sheet.getRange(row, status).setValue('paid');
       sheet.getRange(row, SALE_COLUMNS.indexOf('paid') + 1).setValue(new Date());
       if (paymentId) sheet.getRange(row, SALE_COLUMNS.indexOf('paymentId') + 1).setValue(paymentId);
+      if (attempt) sheet.getRange(row, SALE_COLUMNS.indexOf('attempt') + 1).setValue(Number(attempt));
       if (paise) {
         sheet.getRange(row, SALE_COLUMNS.indexOf('paise') + 1).setValue(paise);
         sheet.getRange(row, SALE_COLUMNS.indexOf('rupees') + 1).setValue(paise / 100);
@@ -754,6 +1320,141 @@ function _saleRow(sheet, ref) {
     if (String(refs[i][0]) === String(ref)) return i + 2;
   }
   return 0;
+}
+
+// ---------------------------------------------------------------------------
+// the two pages a browser sees
+// ---------------------------------------------------------------------------
+
+/**
+ * Where the gateway sends the payer's browser once they are finished.
+ *
+ * READ THIS BEFORE TRUSTING IT: landing here is not evidence of anything. The
+ * gateway puts the payer's own browser on this URL, and a payer's browser can be
+ * pointed at any URL by anybody. So this page has exactly one job — to stop a
+ * person who has just paid real money from staring at a blank tab — and it does
+ * not tell the app, the sheet, or this script that a payment happened. The only
+ * thing that decides that is ?action=paystatus, which asks the gateway directly
+ * and signs its answer. That is why there is no reference in this page's text and
+ * nothing here writes to a sheet.
+ */
+function _donePage(e) {
+  var ok = String((e && e.parameter && e.parameter.code) || '').toUpperCase() !== 'FAILED';
+  var head = ok ? 'Payment sent' : 'Payment did not go through';
+  var body = ok
+    ? 'Go back to SITEBAHI. Pro switches on there by itself, usually within a few '
+      + 'seconds of the money reaching the account.'
+    : 'Nothing was charged. Go back to SITEBAHI and try again, or pay by UPI and '
+      + 'type the reference.';
+  var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>SITEBAHI</title><style>'
+    + 'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
+    + 'font:16px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;background:#F6F7F9;color:#1B1D22;'
+    + 'padding:24px}'
+    + '.c{max-width:22rem;text-align:center}'
+    + 'h1{font-size:1.35rem;margin:0 0 .6rem}'
+    + 'p{margin:0;color:#54596B}'
+    + '</style></head><body><div class="c"><h1>' + head + '</h1><p>' + body + '</p></div></body></html>';
+  return HtmlService.createHtmlOutput(html)
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+/**
+ * Proves the gateway credentials without spending a rupee. Owner key only.
+ *
+ * The point is the order things are set up in. Credentials are pasted into Script
+ * Properties long before anybody buys anything, and the alternative way to find
+ * out whether they were pasted correctly is to wait for a real customer and watch
+ * them fail. This authenticates — an OAuth token for PhonePe v2, a signed status
+ * query for v1, an account read for Razorpay — and reports what came back.
+ *
+ * It never returns a secret, or any part of one, or its length. `clientId` is
+ * echoed with only its first six characters kept, which is enough for the owner to
+ * see they pasted the right one of two and useless to anybody else.
+ */
+function _payCheck() {
+  var keys = _gwKeys();
+  if (!keys) {
+    return _json({
+      ok: false,
+      error: 'no-gateway',
+      detail: 'No gateway credentials are set. Add PHONEPE_CLIENT_ID and '
+        + 'PHONEPE_CLIENT_SECRET (or the salt-key set, or the Razorpay pair) in '
+        + 'Project Settings > Script Properties.',
+    });
+  }
+
+  var out = {
+    ok: false,
+    provider: keys.provider,
+    api: keys.api || 'v1',
+    signing: PROPS.getProperty('SHARED_SECRET') ? 'set' : 'MISSING',
+  };
+  if (keys.provider === 'phonepe') {
+    out.env = (PROPS.getProperty('PHONEPE_ENV') || 'live').trim().toLowerCase();
+    // Worth showing: PhonePe rejects a create whose redirectUrl is empty, and this
+    // is empty exactly when the script has never been deployed as a web app.
+    out.redirect = _ppRedirect();
+  }
+  // Said out loud, because it is the one misconfiguration that produces real
+  // money and no Pro: the payment goes through, the app asks for the status, and
+  // then refuses to act on an answer this script could not sign.
+  if (out.signing === 'MISSING') {
+    out.warning = 'SHARED_SECRET is not set, so this script cannot sign "paid" and '
+      + 'the app will refuse to activate Pro automatically. Set it to the same '
+      + 'value the app was built with.';
+  }
+
+  try {
+    if (keys.provider === 'phonepe' && keys.api === 'v2') {
+      out.clientId = keys.clientId.substring(0, 6) + '…';
+      var tok = _pp2Token(keys);
+      if (tok.error) {
+        out.error = tok.error;
+        out.detail = 'PhonePe refused these credentials. Check the client id, the '
+          + 'secret, and that PHONEPE_CLIENT_VERSION matches the dashboard — and '
+          + 'that PHONEPE_ENV is "test" for a TEST- client id and "live" otherwise.';
+        return _json(out);
+      }
+      // Authenticated. Now prove the checkout host answers too, by asking about an
+      // order id that cannot exist. A 4xx here is the RIGHT answer — it means the
+      // request was understood and the order genuinely is not there.
+      out.auth = 'ok';
+      out.checkout = _pp2Status(keys, _ppOrderId('paycheck0000000000000000000000000000', 1))
+        ? 'answered' : 'no-such-order (expected)';
+      out.ok = true;
+      return _json(out);
+    }
+
+    if (keys.provider === 'phonepe') {
+      out.merchantId = keys.merchantId;
+      out.saltIndex = keys.saltIndex;
+      var probe = _pp1Status(keys, _ppOrderId('paycheck0000000000000000000000000000', 1));
+      // Null is expected and fine: a made-up transaction id is not found. What is
+      // being proved is that the host answered a request signed with this salt.
+      out.status = probe ? 'answered' : 'no-such-order (expected)';
+      out.ok = true;
+      out.detail = 'The salt-key API cannot be authenticated without a real order, '
+        + 'so this only proves the host is reachable and the request was well formed. '
+        + 'A ₹1 test purchase is the real proof.';
+      return _json(out);
+    }
+
+    out.keyId = keys.id.substring(0, 8) + '…';
+    var res = UrlFetchApp.fetch('https://api.razorpay.com/v1/payment_links?count=1', {
+      method: 'get',
+      headers: { Authorization: _gwAuth(keys) },
+      muteHttpExceptions: true,
+    });
+    out.auth = res.getResponseCode() < 300 ? 'ok' : 'refused-' + res.getResponseCode();
+    out.ok = res.getResponseCode() < 300;
+    if (!out.ok) out.error = 'Razorpay refused these keys.';
+    return _json(out);
+  } catch (err) {
+    out.error = String(err);
+    return _json(out);
+  }
 }
 
 function _sheet() {

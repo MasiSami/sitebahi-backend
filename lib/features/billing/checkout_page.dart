@@ -19,8 +19,8 @@
 /// **The manual one, which is always underneath and is the only one when there
 /// is no endpoint.**
 ///
-///  1. The payer scans the QR — or copies the UPI id and pastes it into their own
-///     UPI app. Money goes straight into the owner's bank account.
+///  1. The payer copies the UPI id and pastes it into their own UPI app. Money
+///     goes straight into the owner's bank account.
 ///  2. The payer types the 12-digit UTR. The row becomes
 ///     `pending_verification` — **Pro is not granted here**. Opening a payment
 ///     app proves nothing.
@@ -31,19 +31,29 @@
 /// Why both, rather than replacing one with the other: a UPI transfer into a
 /// personal account notifies nobody but that bank, so the manual path is the only
 /// one that can work with no gateway — and it is also the one that still works
-/// when a payer pays by QR out of habit, or when the endpoint is unreachable.
-/// Neither route is ever hidden from the other's failure.
+/// when the endpoint is unreachable. Neither route is ever hidden from the
+/// other's failure.
+///
+/// **WHAT USED TO BE HERE AND IS NOT ANY MORE: a QR code.** It was the headline of
+/// the manual route and it is gone entirely — the dependency too, not merely the
+/// widget. Three reasons, in the order they matter. A QR is a picture of a payee,
+/// so it can be screenshotted and forwarded and paid weeks later against a
+/// reference already spent. Nothing that reads one can be told what name to show,
+/// so the payer sees whatever name the bank holds — the complaint the gateway
+/// exists to answer. And a payer on a phone cannot scan a code on that same
+/// phone's screen, which is most of the people who saw it. What replaced it is a
+/// copyable id and a copyable amount.
 ///
 /// Which UPI route appears is decided by [Payments.availableMethods], not by this
 /// file guessing:
 ///
 ///   * Phone — "Pay with a UPI app" comes first. The deep link carries the payee
 ///     *and the amount*, so the payer confirms rather than types. Copy-and-paste
-///     cannot do that: it fills in the payee and leaves the amount to be typed by
-///     hand, which is exactly where a mismatched payment comes from. The QR stays
-///     underneath for anyone paying from a second device.
-///   * PC — QR only, and the note says so. A desktop has no UPI app to open, so
-///     telling a Windows user to paste the id into "your UPI app" describes
+///     cannot do that: it fills in the payee and leaves the amount to be pasted
+///     separately, which is where a mismatched payment comes from. The copy block
+///     stays underneath for anyone paying from a second device.
+///   * PC — the copy block only, and the note says so. A desktop has no UPI app
+///     to open, so telling a Windows user to tap "Pay with a UPI app" describes
 ///     something that is not on the machine in front of them.
 library;
 
@@ -52,7 +62,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../app/state.dart';
@@ -138,10 +147,10 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
     final setup = PaySetup.publisher();
     if (!mounted) return;
     setState(() => _setup = setup);
-    // The QR encodes the payment id, so the row has to exist before anything can
-    // be drawn. Creating it here rather than behind a button is safe: the id is
-    // derived from account + months + coupon, so coming back to this screen
-    // re-uses the same row instead of stacking up abandoned ones.
+    // The payable figure is read off the row, so the row has to exist before the
+    // amount can be shown. Creating it here rather than behind a button is safe:
+    // the id is derived from account + months + coupon, so coming back to this
+    // screen re-uses the same row instead of stacking up abandoned ones.
     if (setup.hasVpa || Payments(setup).auto.isConfigured) {
       final p = await _ensurePayment();
       // A payment that was left on a gateway page — battery died, tab closed —
@@ -166,7 +175,7 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
     final start = await app.accounts.startPayment(
       userId: app.userId,
       q: quote,
-      method: PayMethod.upiQr,
+      method: PayMethod.upiManual,
       gateway: 'upi_direct',
     );
     if (!mounted) return null;
@@ -295,7 +304,7 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
           _autoNote = null;
           _error = st.state == PayLinkState.cancelled
               ? 'That payment was cancelled, so nothing was charged. Tap "Pay now" '
-                  'to try again, or use the QR below.'
+                  'to try again, or pay by UPI id below.'
               : 'That payment page expired. Tap "Pay now" for a fresh one.';
           _link = null;
         case PayLinkState.unsigned:
@@ -318,10 +327,18 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
     if (mounted) showSnack(context, 'UPI id copied — paste it in any UPI app.');
   }
 
+  /// Copies one field and says which one, because two Copy buttons sitting next
+  /// to each other with one confirmation between them is how a payer ends up
+  /// pasting an amount into the payee box.
+  Future<void> _copy(String text, String what) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) showSnack(context, '$what copied.');
+  }
+
   /// Hands the payment to an installed UPI app, amount already filled in.
   ///
   /// Only reachable where [Payments.availableMethods] says the intent is
-  /// possible, i.e. Android and iOS. A failure here is not fatal — the QR is
+  /// possible, i.e. Android and iOS. A failure here is not fatal — the UPI id is
   /// still on screen — so it is reported and nothing else changes.
   Future<void> _payWithApp(PaySetup setup) async {
     final p = await _ensurePayment();
@@ -339,7 +356,7 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
     setState(() {
       _busy = false;
       // Not shown as a payment error: nothing was charged and nothing failed on
-      // our side. The QR below still works.
+      // our side. The copy-the-id block below still works.
       _error = r.opened ? null : r.error;
     });
     if (r.opened) {
@@ -511,14 +528,14 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
                         ],
                         SectionTitle(
                           Payments(setup).availableMethods().contains(PayMethod.upiIntent)
-                              ? 'Or scan from another device'
-                              : 'Scan this code to pay',
+                              ? 'Or pay from another device'
+                              : 'Pay by UPI id',
                           subtitle: 'Works with every UPI app — Google Pay, PhonePe, '
                               'Paytm, or your own bank app.',
-                          icon: Icons.qr_code_2_rounded,
+                          icon: Icons.content_paste_rounded,
                           padding: const EdgeInsets.only(bottom: 10),
                         ),
-                        _qr(setup),
+                        _upiByHand(setup),
                       ],
 
                       if (_error != null) ...[
@@ -613,16 +630,28 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
     );
   }
 
-  Widget _qr(PaySetup setup) {
+  /// The hand-typed UPI route — the fallback for a build with no gateway.
+  ///
+  /// This is what the scan-a-QR block became. It is deliberately plainer than
+  /// what it replaced, because a QR code invited the payer to treat the picture
+  /// as the payee: it could be screenshotted, forwarded and paid weeks later
+  /// against a reference that had already been used. A copied id has to be pasted
+  /// into an app the payer is holding, now.
+  ///
+  /// SAID PLAINLY, BECAUSE IT IS THE ONE THING THIS ROUTE CANNOT DO: whatever
+  /// name the payer's own UPI app shows is the name their bank has on the
+  /// account, and no link, QR or id can change it. That is exactly why the
+  /// gateway block above comes first and this one is the fallback.
+  Widget _upiByHand(PaySetup setup) {
     final th = Theme.of(context);
     final p = _payment;
 
     // The row is created in initState, so this is a blink at most — but the
-    // amount line underneath has to say the real payable figure, and that comes
-    // off the row, so nothing is drawn until it exists.
+    // amount line has to say the real payable figure, and that comes off the row,
+    // so nothing is drawn until it exists.
     if (p == null) {
       return SizedBox(
-        height: 260,
+        height: 180,
         child: Center(
           child: _error == null
               ? const CircularProgressIndicator(strokeWidth: 2.5)
@@ -644,12 +673,6 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
       );
     }
 
-    final payload = Payments(setup).upi.qrPayload(
-          amountPaise: p.payablePaise,
-          reference: p.id,
-          note: Payments(setup).noteFor(p.months),
-        );
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -657,63 +680,49 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
           child: Column(
             children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: R.rCard),
-                child: QrImageView(
-                  data: payload,
-                  version: QrVersions.auto,
-                  size: 220,
-                  gapless: true,
-                  backgroundColor: Colors.white,
-                  errorStateBuilder: (_, __) => const SizedBox(
-                    height: 220,
-                    child: Center(child: Text('Could not draw the QR.')),
-                  ),
-                ),
+              _CopyRow(
+                label: 'Pay to this UPI id',
+                value: setup.vpa,
+                onCopy: _copyVpa,
               ),
               Gap.m,
-              Text('${Fmt.money(p.payablePaise)} to ${setup.vpa}', style: th.textTheme.titleSmall),
-              Text('The amount is already filled in — nothing to type.',
+              // The amount is copyable too. Typing an amount by hand is the one
+              // mistake on this screen that costs the payer money rather than
+              // time, because a short payment is a real transfer that does not
+              // match the price and cannot be auto-confirmed.
+              _CopyRow(
+                label: 'Amount',
+                value: Fmt.money(p.payablePaise),
+                onCopy: () => _copy((p.payablePaise / 100).toStringAsFixed(2), 'Amount'),
+              ),
+              Gap.m,
+              Text(Payments(setup).noteFor(p.months),
                   style: th.textTheme.bodySmall, textAlign: TextAlign.center),
-              Gap.m,
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _copyVpa,
-                    icon: const Icon(Icons.copy_rounded, size: 16),
-                    label: const Text('Copy UPI id'),
-                  ),
-                ],
-              ),
             ],
           ),
         ),
         Gap.m,
-        // What to do next depends on what the payer is sitting in front of. A
-        // phone cannot scan a code on its own screen; a PC has no UPI app to
-        // paste into at all, and `blockedReason` is where that sentence lives so
-        // the screen and the payment layer cannot drift apart.
+        // What to do next depends on what the payer is sitting in front of, and
+        // `blockedReason` is where that sentence lives so the screen and the
+        // payment layer cannot drift apart.
         if (PaySetup.canLaunchUpiApp)
           const _Note(
             text: 'Paying from this same device? Use "Pay with a UPI app" above — '
-                'or tap "Copy UPI id", paste it as the payee and send the amount '
-                'shown.',
+                'it fills the id and the amount in for you.',
             tone: AppColor.info,
             icon: Icons.smartphone_rounded,
           )
         else
           _Note(
             text: Payments(setup).blockedReason(PayMethod.upiIntent) ??
-                'Scan this code with your phone.',
+                'Paste this id into the UPI app on your phone.',
             tone: AppColor.info,
             icon: Icons.smartphone_rounded,
           ),
         Gap.s,
         _Note(
-          text: 'Paying to ${setup.vpa}. Money reaches the account directly — '
-              'SITEBAHI never holds it.',
+          text: 'Money reaches the account directly — SITEBAHI never holds it. '
+              'Keep the UTR your app shows you; the next step asks for it.',
           tone: Tint.muted(context),
           icon: Icons.info_outline_rounded,
         ),
@@ -886,6 +895,54 @@ class _NotSetUp extends StatelessWidget {
       );
 }
 
+/// One label, one value the payer has to reproduce exactly, and a Copy button.
+///
+/// The value is shown in a monospaced face because these are strings a person
+/// will check character by character against what they have pasted, and a
+/// proportional font makes `l`, `1` and `I` the same shape.
+class _CopyRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final VoidCallback onCopy;
+  const _CopyRow({required this.label, required this.value, required this.onCopy});
+
+  @override
+  Widget build(BuildContext context) {
+    final th = Theme.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: th.textTheme.labelSmall?.copyWith(color: Tint.muted(context))),
+              const SizedBox(height: 2),
+              // Selectable as well as copyable: a payer reading the id aloud to
+              // somebody else needs to be able to hold their finger on it, and a
+              // clipboard is not always available on a locked-down device.
+              SelectableText(
+                value,
+                style: th.textTheme.titleSmall?.copyWith(
+                  fontFamily: 'monospace',
+                  fontFamilyFallback: const ['Courier New', 'monospace'],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          onPressed: onCopy,
+          icon: const Icon(Icons.copy_rounded, size: 18),
+          tooltip: 'Copy $label',
+          visualDensity: VisualDensity.compact,
+        ),
+      ],
+    );
+  }
+}
+
 class _Note extends StatelessWidget {
   final String text;
   final Color tone;
@@ -911,7 +968,7 @@ class _Note extends StatelessWidget {
   }
 }
 
-/// Separates the two ways of paying, so the QR underneath reads as an
+/// Separates the two ways of paying, so the block underneath reads as an
 /// alternative rather than a second step the payer still has to complete.
 class _OrDivider extends StatelessWidget {
   const _OrDivider();

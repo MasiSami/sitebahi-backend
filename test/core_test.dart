@@ -198,14 +198,14 @@ void main() {
     // separately the `pn` the link carries. Only the business handle may appear
     // in either — never the account holder's personal name. This test is here to
     // fail loudly if someone ever wires a user field into the payment link.
-    test('the QR payload names only the business handle', () {
+    test('the UPI link names only the business handle', () {
       final setup = PaySetup.publisher();
-      final payload = Payments(setup).upi.qrPayload(
+      final link = Payments(setup).upi.uri(
             amountPaise: 399900,
             reference: 'pay_test_1',
             note: 'SITEBAHI Pro — 1 month',
           );
-      final q = Uri.parse(payload).queryParameters;
+      final q = link.queryParameters;
       expect(q['pa'], 'samimasi5088@okaxis');
       expect(q['pn'], 'Saami Masi');
       expect(q['am'], '3999.00', reason: 'the amount is prefilled, not typed');
@@ -214,14 +214,25 @@ void main() {
     });
 
     // Runs on the Dart VM, where canLaunchUpiApp is false — i.e. exactly the
-    // Windows case. A PC must be offered the QR and nothing that cannot work.
-    test('a desktop is offered the QR only, and told why', () {
+    // Windows case. A PC must be offered the copy-the-id route and nothing that
+    // cannot work. There is no QR route to offer any more: the scan block was
+    // removed when the gateway became the way to pay.
+    test('a desktop is offered the UPI id only, and told why', () {
       final p = Payments(PaySetup.publisher());
-      expect(p.availableMethods(), [PayMethod.upiQr]);
+      expect(p.availableMethods(), [PayMethod.upiManual]);
+      expect(p.availableMethods(), isNot(contains(PayMethod.upiQr)),
+          reason: 'the QR system is gone, not merely hidden');
       expect(p.blockedReason(PayMethod.upiIntent), contains('no UPI app'));
-      expect(p.blockedReason(PayMethod.upiQr), isNull);
+      expect(p.blockedReason(PayMethod.upiManual), isNull);
       expect(p.blockedReason(PayMethod.card), PayPageGateway.unavailableMessage,
           reason: 'no gateway key and no hosted page in this build');
+    });
+
+    // The constant stays behind so a row written by an older build still has a
+    // label instead of showing its raw database value to the owner.
+    test('a payment row from the QR era can still be read', () {
+      expect(PayMethod.label(PayMethod.upiQr), 'Scan QR');
+      expect(PayMethod.label(PayMethod.upiManual), 'UPI id');
     });
 
     test('a UTR is exactly twelve digits', () {

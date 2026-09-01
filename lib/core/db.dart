@@ -25,7 +25,7 @@ import 'package:sqflite/sqflite.dart' as mobile;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const kDbName = 'sitebahi.db';
-const kDbVersion = 6;
+const kDbVersion = 7;
 
 final _rand = Random.secure();
 
@@ -165,6 +165,11 @@ class AppDb {
         await d.execute(stmt);
       }
     }
+    if (from < 7) {
+      for (final stmt in _schemaV7) {
+        await d.execute(stmt);
+      }
+    }
   }
 }
 
@@ -244,7 +249,8 @@ const _schemaV1 = <String>[
     discount_paise INTEGER NOT NULL DEFAULT 0,
     payable_paise INTEGER NOT NULL,
     coupon_code TEXT,
-    method TEXT NOT NULL,                    -- upi_intent | upi_qr | card | netbanking | coupon_full
+    method TEXT NOT NULL,                    -- upi_intent | upi_manual | card | netbanking | coupon_full
+                                             -- (upi_qr also appears, in rows written before the QR route was removed)
     app_hint TEXT,                           -- gpay | phonepe | paytm | bhim | other
     status TEXT NOT NULL DEFAULT 'created',  -- created | pending_verification | success | failed | expired
     utr TEXT,
@@ -803,6 +809,33 @@ const _schemaV6 = <String>[
   // logInWithEmail reads as "this account has no password yet" and answers with
   // AuthFailure.needsPassword instead of a refusal. The alternative — locking
   // people out of their own ledger on an app update — is not an option.
+];
+
+/// v7 — one table that counts attempts, for rate limiting sign-in and sign-up.
+///
+/// WHY A TABLE AND NOT MORE COLUMNS ON `users`
+/// The counters that matter most are the ones that have no user row to hang off:
+/// a guess at an address nobody has registered, and the running total for the
+/// whole device. Both are the holes that per-account counting leaves open, and
+/// neither fits in `users`. `scope` is the primary key, so each counter is one
+/// row that gets replaced in place — the table stays a handful of rows however
+/// long the app is used, and it does not need pruning.
+///
+/// `first_at` is not read by the limiter; it is kept because "when did this run
+/// of failures start" is the question the owner will ask when they see a lockout
+/// on the Master admin screen, and it cannot be reconstructed later.
+///
+/// See lib/data/auth_guard.dart for the rules applied over these rows.
+const _schemaV7 = <String>[
+  '''
+  CREATE TABLE IF NOT EXISTS auth_guard (
+    scope     TEXT PRIMARY KEY,
+    fails     INTEGER NOT NULL DEFAULT 0,
+    until     INTEGER NOT NULL DEFAULT 0,
+    first_at  INTEGER NOT NULL DEFAULT 0,
+    last_at   INTEGER NOT NULL DEFAULT 0
+  )
+  ''',
 ];
 
 Future<void> _seedV1(Database d) async {

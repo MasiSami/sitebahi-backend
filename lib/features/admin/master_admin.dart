@@ -492,6 +492,11 @@ class _EventCard extends StatelessWidget {
           (label: 'Pro on', icon: Icons.workspace_premium_rounded, tone: StatusTone.active),
         CloudEventKind.accountDeleted =>
           (label: 'Deleted', icon: Icons.person_off_outlined, tone: StatusTone.inactive),
+        // Not red. One of these is somebody who forgot their own password; it is a
+        // run of them that means something, and red on the first would train the
+        // owner to ignore the colour.
+        CloudEventKind.securityLockout =>
+          (label: 'Blocked', icon: Icons.shield_outlined, tone: StatusTone.delayed),
         // A build newer than this screen. Show it rather than hide it.
         null => (label: 'Event', icon: Icons.circle_outlined, tone: StatusTone.pending),
       };

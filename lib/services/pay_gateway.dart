@@ -41,7 +41,7 @@
 /// WHAT REPLACES THE HUMAN, AND WHAT DOES NOT
 /// The UTR path is untouched and still on the checkout screen underneath. It is
 /// the fallback for a build with no endpoint, for an owner who has not connected
-/// a gateway, and for a payer who pays by QR out of habit. Nothing here removes
+/// a gateway, and for a payer who pays by UPI out of habit. Nothing here removes
 /// a way to pay; it adds the one that finishes by itself.
 library;
 
@@ -231,7 +231,7 @@ class PayGateway {
     if (m['ok'] == false) {
       final err = '${m['error'] ?? 'refused'}';
       // "This script cannot do it" and "this payment went wrong" are different
-      // sentences to a payer, and only the first one means "use the QR below".
+      // sentences to a payer, and only the first one means "pay by UPI id below".
       if (err == 'no-gateway' || err == 'unknown-action') {
         return PayLinkStatus(PayLinkState.unsupported, message: _unsupportedMessage(err));
       }
@@ -302,7 +302,7 @@ class PayGateway {
         // Reached only when the page that already exists for this purchase is
         // cancelled or expired: a usable one is returned as a success. The gateway
         // will not issue a second page for the same reference, so the automatic
-        // route is finished for this purchase and the honest answer is the QR.
+        // route is finished for this purchase and the honest answer is UPI.
         'ref-used' =>
           'This purchase already had a payment page and it can no longer be used, '
               'so nothing was charged. Pay by UPI below — the money reaches the '

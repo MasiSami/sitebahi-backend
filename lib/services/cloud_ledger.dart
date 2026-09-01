@@ -74,6 +74,16 @@ enum CloudEventKind {
   /// because the owner's list would otherwise keep showing a user who is gone,
   /// and because both stores ask to be shown that deletion actually happens.
   accountDeleted,
+
+  /// Sign-in attempts on one device hit the limit and were stopped. Sent because
+  /// the audit row it comes from stays on the device that was attacked, so without
+  /// this the owner would never learn that somebody sat with a phone guessing —
+  /// and a run of these arriving from several devices at once is the difference
+  /// between one forgetful customer and something worth acting on.
+  ///
+  /// Carries no password material and no guessed address, only the account being
+  /// aimed at and how long the brake is on for.
+  securityLockout,
 }
 
 /// One queued event, as it sits in the `outbox` table.

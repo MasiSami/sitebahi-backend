@@ -1,4 +1,4 @@
-/// Payment plumbing — UPI intents, QR payloads and the gateway seam.
+/// Payment plumbing — UPI intents, the copy-the-id route, and the gateway seam.
 ///
 /// Two routes exist, and which of them a build has decides whether a purchase
 /// finishes by itself or waits for the owner:
@@ -12,11 +12,11 @@
 ///    endpoint whose script has gateway keys; needs no rebuild to switch on.
 ///  * **UPI direct** — money moves from the payer's UPI app straight into the
 ///    owner's bank account. No gateway, no commission, works with Google Pay,
-///    PhonePe, Paytm, any other UPI app, or a scanned QR. Nothing but that bank
-///    learns it arrived, so the payer types the 12-digit UTR and the payment
-///    sits at `pending_verification` until the owner confirms it with an
-///    activation code. Pro is never granted on the strength of "I opened the
-///    app". This is the fallback, and it is always on screen.
+///    PhonePe, Paytm, any other UPI app, or the id pasted in by hand. Nothing
+///    but that bank learns it arrived, so the payer types the 12-digit UTR and
+///    the payment sits at `pending_verification` until the owner confirms it
+///    with an activation code. Pro is never granted on the strength of "I opened
+///    the app". This is the fallback, and it is always on screen.
 ///
 /// Everything about the destination comes from [PaySetup], which is fixed when
 /// the binary is built and cannot be edited from any screen.
@@ -67,6 +67,19 @@ enum UpiApp {
 /// Payment methods offered on checkout.
 class PayMethod {
   static const upiIntent = 'upi_intent';
+
+  /// The UPI id is copied and pasted into the payer's own app by hand.
+  ///
+  /// This replaced the scan-a-QR route. A QR and a typed-in UPI id are the same
+  /// payment to the same account, but a QR is worse in the one way that matters
+  /// here: it is a picture of a payee, so it can be photographed and forwarded,
+  /// and no app that reads one can be told what name to display. Both routes are
+  /// now the fallback rather than the offer — see [PayGateway], which is what a
+  /// payer sees when the owner's endpoint is configured.
+  static const upiManual = 'upi_manual';
+
+  /// Kept only so rows written by earlier versions still have a label. Nothing
+  /// creates one any more; it is not in [Payments.availableMethods].
   static const upiQr = 'upi_qr';
   static const card = 'card';
   static const netbanking = 'netbanking';
@@ -79,6 +92,7 @@ class PayMethod {
 
   static String label(String m) => switch (m) {
         upiIntent => 'UPI app',
+        upiManual => 'UPI id',
         upiQr => 'Scan QR',
         card => 'Card',
         netbanking => 'Net banking',
@@ -142,7 +156,7 @@ class PaySetup {
   static bool validVpa(String v) => RegExp(r'^[\w.\-]{2,64}@[A-Za-z]{2,32}$').hasMatch(v.trim());
 
   /// True when the device can hand a `upi://` intent to an installed app.
-  /// Desktop cannot, so Windows falls back to the QR.
+  /// Desktop cannot, so Windows falls back to copying the id.
   static bool get canLaunchUpiApp {
     if (kIsWeb) return false;
     return Platform.isAndroid || Platform.isIOS;
@@ -192,11 +206,6 @@ class UpiDirectGateway {
         },
       );
 
-  /// The string encoded into the QR. Always the generic scheme — a QR has to be
-  /// readable by every UPI app, not just one.
-  String qrPayload({required int amountPaise, required String reference, required String note}) =>
-      uri(amountPaise: amountPaise, reference: reference, note: note).toString();
-
   Future<PayLaunch> open({
     required int amountPaise,
     required String reference,
@@ -208,7 +217,7 @@ class UpiDirectGateway {
     }
     if (!PaySetup.canLaunchUpiApp) {
       return const PayLaunch.failed(
-          'A desktop cannot open a UPI app. Scan the QR with your phone instead.');
+          'A desktop cannot open a UPI app. Copy the UPI id and pay from your phone.');
     }
     final u = uri(amountPaise: amountPaise, reference: reference, note: note, app: app);
     try {
@@ -222,7 +231,7 @@ class UpiDirectGateway {
       debugPrint('UPI launch failed for ${app.label}: $e');
       return PayLaunch.failed(
           'No UPI app opened. ${app == UpiApp.any ? 'You may not have one installed' : '${app.label} may not be installed'} — '
-          'scan the QR code below instead.',
+          'copy the UPI id below and pay from any app you do have.',
           uri: u);
     }
   }
@@ -385,7 +394,7 @@ class Payments {
   /// route that also activates Pro by itself) or a hosted page URL compiled in.
   List<String> availableMethods() => [
         if (setup.hasVpa && PaySetup.canLaunchUpiApp) PayMethod.upiIntent,
-        if (setup.hasVpa) PayMethod.upiQr,
+        if (setup.hasVpa) PayMethod.upiManual,
         if (_canTakeCards) PayMethod.card,
         if (_canTakeCards) PayMethod.netbanking,
       ];
@@ -397,9 +406,9 @@ class Payments {
   String? blockedReason(String method) => switch (method) {
         PayMethod.upiIntent when !setup.hasVpa => 'No UPI id in this build.',
         PayMethod.upiIntent when !PaySetup.canLaunchUpiApp =>
-          'A PC has no UPI app to open. Scan the QR with your phone instead — '
+          'A PC has no UPI app to open. Copy the UPI id and pay from your phone — '
               'it is the same payment to the same account.',
-        PayMethod.upiQr when !setup.hasVpa => 'No UPI id in this build.',
+        PayMethod.upiManual when !setup.hasVpa => 'No UPI id in this build.',
         PayMethod.card || PayMethod.netbanking =>
           _canTakeCards ? null : PayPageGateway.unavailableMessage,
         _ => null,

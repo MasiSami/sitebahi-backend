@@ -113,6 +113,12 @@ class _AuthPageState extends State<AuthPage> {
 
   /// Counts down a lockout so the button says how long, instead of just refusing.
   int _lockedFor = 0;
+
+  /// What the countdown is for. Null means the ordinary "wrong password too many
+  /// times" lockout on this one account; a device-wide brake sets its own sentence,
+  /// because telling somebody to use "Forgot password" when their password was
+  /// never the problem sends them to reset an account that is perfectly fine.
+  String? _lockedReason;
   Timer? _tick;
 
   @override
@@ -156,13 +162,14 @@ class _AuthPageState extends State<AuthPage> {
 
   /// Runs the lockout down on screen. A refusal with no visible end to it looks
   /// like a broken app, and the next thing that happens is a support call.
-  void _startLockout(int seconds) {
+  void _startLockout(int seconds, {String? reason}) {
     _tick?.cancel();
     setState(() {
       _busy = false;
       _error = null;
       _switchTo = null;
       _lockedFor = seconds;
+      _lockedReason = reason;
     });
     _tick = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
@@ -229,6 +236,11 @@ class _AuthPageState extends State<AuthPage> {
         _fail('That password does not match this account.');
       case AuthFailure.lockedOut:
         _startLockout(r.waitSeconds);
+      case AuthFailure.tooManyAttempts:
+        // A brake on the device, not on this account. Same countdown, different
+        // sentence — and it is reached from sign-up too, where "Forgot password"
+        // would be meaningless.
+        _startLockout(r.waitSeconds, reason: r.message);
       case AuthFailure.needsPassword:
         // Made by an older build, so there is nothing to check against. Ask for a
         // password rather than refusing somebody their own ledger.
@@ -399,7 +411,7 @@ class _AuthPageState extends State<AuthPage> {
         ],
 
         if (_error != null) ...[Gap.s, _ErrorLine(_error!, switchTo: _switchTo, onSwitch: _setMode)],
-        if (_lockedFor > 0) ...[Gap.s, _LockoutLine(seconds: _lockedFor)],
+        if (_lockedFor > 0) ...[Gap.s, _LockoutLine(seconds: _lockedFor, reason: _lockedReason)],
         Gap.l,
         FilledButton(
           onPressed: _busy || _lockedFor > 0 ? null : _submit,
@@ -603,7 +615,11 @@ class _EmailField extends StatelessWidget {
 /// ends or the app simply looks broken.
 class _LockoutLine extends StatelessWidget {
   final int seconds;
-  const _LockoutLine({required this.seconds});
+
+  /// Null for the ordinary account lockout. Set when something else imposed the
+  /// wait, so the line says what actually happened.
+  final String? reason;
+  const _LockoutLine({required this.seconds, this.reason});
 
   @override
   Widget build(BuildContext context) {
@@ -617,7 +633,9 @@ class _LockoutLine extends StatelessWidget {
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            'Too many wrong passwords. Try again in $left, or use Forgot password.',
+            reason == null
+                ? 'Too many wrong passwords. Try again in $left, or use Forgot password.'
+                : '$reason Try again in $left.',
             style: TextStyle(fontSize: 12.5, color: Tint.onDanger(context), height: 1.35),
           ),
         ),
@@ -749,6 +767,15 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     if (!mounted) return;
     if (r.route == ResetRoute.noAccount) {
       _fail('No account uses $email. Check the spelling, or sign up instead.');
+      return;
+    }
+    // Rationed, because each request throws the previous code away. Said as a
+    // wait rather than an error: the account is fine and the code they were
+    // already sent may still work.
+    if (r.route == ResetRoute.tooMany) {
+      final m = r.waitSeconds ~/ 60;
+      _fail('Too many reset codes asked for. Wait ${m > 0 ? '$m minutes' : '${r.waitSeconds} seconds'} '
+          'and try again. If a code already reached you, it still works.');
       return;
     }
     setState(() {

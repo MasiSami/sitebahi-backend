@@ -20,6 +20,7 @@ import '../core/models.dart';
 import '../services/cloud_ledger.dart';
 import '../services/coupon_mint.dart';
 import '../services/password_reset.dart';
+import 'auth_guard.dart';
 
 class SettingsRepo {
   const SettingsRepo();
@@ -83,6 +84,14 @@ enum AuthFailure {
   /// Too many wrong passwords. Carries the seconds left in [AuthResult.waitSeconds].
   lockedOut,
 
+  /// Too many attempts on this *device*, whoever they were aimed at, or too many
+  /// accounts created on it. Separate from [lockedOut] because the sentence has to
+  /// be different: nothing is wrong with the account being named, and telling
+  /// somebody "wrong password too many times" when the real reason is a device
+  /// limit sends them to reset a password that was never the problem. Also carries
+  /// its countdown in [AuthResult.waitSeconds].
+  tooManyAttempts,
+
   /// An account made by an older build, before passwords existed. It is a real
   /// account and the ledger is intact — it just has nothing to check against yet,
   /// so the screen asks the person to choose a password instead of refusing them.
@@ -97,8 +106,9 @@ class AuthResult {
   final AuthFailure failure;
   final String? message;
 
-  /// Only meaningful for [AuthFailure.lockedOut] — how long the screen should
-  /// count down for. Zero everywhere else.
+  /// Only meaningful for [AuthFailure.lockedOut] and
+  /// [AuthFailure.tooManyAttempts] — how long the screen should count down for.
+  /// Zero everywhere else.
   final int waitSeconds;
 
   const AuthResult.ok(this.user)
@@ -106,11 +116,19 @@ class AuthResult {
         message = null,
         waitSeconds = 0;
   const AuthResult.fail(this.failure, [this.message]) : user = null, waitSeconds = 0;
-  const AuthResult.locked(this.waitSeconds)
+  const AuthResult.locked(this.waitSeconds, [this.message])
       : failure = AuthFailure.lockedOut,
-        user = null,
-        message = null;
+        user = null;
+
+  /// A device-wide brake rather than an account one. See [AuthFailure.tooManyAttempts].
+  const AuthResult.throttled(this.waitSeconds, [this.message])
+      : failure = AuthFailure.tooManyAttempts,
+        user = null;
   bool get ok => failure == AuthFailure.none && user != null;
+
+  /// True for either kind of "come back later", so a screen that only needs to
+  /// start a countdown does not have to know which one it got.
+  bool get waiting => waitSeconds > 0;
 }
 
 /// What `beginPasswordReset` managed to do, which depends on whether this build
@@ -133,13 +151,23 @@ enum ResetRoute {
   /// There is a mailer and it refused. Worth its own answer: "try again in a
   /// minute" is true here and false for [askOwner].
   mailFailed,
+
+  /// Too many reset codes asked for, for this address, too fast. Each request
+  /// throws the previous code away, so an attacker who cannot read the code can
+  /// still keep the real owner from ever using theirs — this is the brake on that.
+  /// [ResetStart.waitSeconds] carries the countdown.
+  tooMany,
 }
 
 class ResetStart {
   final ResetRoute route;
   final String email;
 
-  const ResetStart(this.route, this.email);
+  /// Seconds to wait. Zero unless [route] is [ResetRoute.tooMany].
+  final int waitSeconds;
+
+  const ResetStart(this.route, this.email) : waitSeconds = 0;
+  const ResetStart.tooMany(this.email, this.waitSeconds) : route = ResetRoute.tooMany;
 }
 
 /// The answer from [AccountRepo.checkPin].
@@ -167,6 +195,10 @@ class AccountRepo {
 
   Database get _d => AppDb.instance.db;
   SettingsRepo get _settings => const SettingsRepo();
+
+  /// The attempt counters. Public so a test can read a countdown, and so the
+  /// "start over" path can wipe them; see lib/data/auth_guard.dart.
+  AuthGuard get guard => const AuthGuard();
 
   /// Salt source for the app-lock PIN. `Random.secure()` is the OS CSPRNG;
   /// `Random()` would be seeded from the clock, which is guessable.
@@ -409,6 +441,27 @@ class AccountRepo {
     final who = normEmail(email);
     if (await byEmail(who) != null) return const AuthResult.fail(AuthFailure.accountExists);
 
+    // Counted after the account-exists test, so somebody who simply typed an
+    // address they already registered gets told that rather than a countdown.
+    //
+    // RECORDED BEFORE THE CHECK, unlike the sign-in path. What is being rationed
+    // here is how many accounts this install ends up holding, and a script's
+    // sign-ups all SUCCEED — counting failures would have counted nothing. Every
+    // other reason to refuse (the name, the address, the password, the duplicate)
+    // has already been ruled out above, so an attempt reaching this line is one
+    // that is about to create an account, which is exactly the thing worth
+    // counting. Checking first and recording after would also let one more
+    // through than the rule says, because a count only trips on the attempt past
+    // the allowance.
+    final cap = await guard.record(AuthGuard.deviceSignup);
+    if (cap.blocked) {
+      return AuthResult.throttled(
+          cap.waitSeconds,
+          'This device has created several accounts in a short time, so new ones '
+          'are paused for a while. Sign in to an account you already made, or wait '
+          'for the timer.');
+    }
+
     final salt = _newSalt();
     final t = nowMs();
     final user = UserAccount(
@@ -431,6 +484,10 @@ class AccountRepo {
     });
     await _settings.set(SKey.activeUserId, user.id);
     await ensureSubscription(user.id);
+    // A brand-new account starts with a clean sheet on the device counter too.
+    // Without this, five people setting up their accounts on a shared tablet and
+    // fumbling a password each would hand the fifth of them a lockout.
+    await guard.clear(AuthGuard.deviceLogin);
     // The owner's copy. Without this line the owner cannot answer "is anyone
     // actually using it?" — see lib/services/cloud_ledger.dart.
     await CloudLedger.record(CloudEventKind.signup,
@@ -442,24 +499,70 @@ class AccountRepo {
     return AuthResult.ok(user);
   }
 
-  /// Signs in. The five failure answers are all different sentences on screen,
-  /// because "wrong password", "no such account" and "locked for 30 seconds" need
-  /// three different next actions from the person reading them.
+  /// Signs in. The failure answers are all different sentences on screen, because
+  /// "wrong password", "no such account", "locked for 30 seconds" and "too many
+  /// tries on this device" need four different next actions from the person
+  /// reading them.
+  ///
+  /// THREE COUNTERS, NOT ONE
+  /// The account's own `pw_fails` column is the oldest and still the main one. On
+  /// top of it sit two device-wide counters from [AuthGuard], and both exist to
+  /// close a hole per-account counting cannot:
+  ///
+  ///  * spreading the guesses over many addresses never trips any single
+  ///    account's five, so `login:@device` counts them all together;
+  ///  * a guess at an address that has no row had nothing to increment at all, so
+  ///    that path is now counted too — which is what caps how fast somebody can
+  ///    work out which addresses are registered here.
+  ///
+  /// That last answer is still an honest "no account with that address": this is a
+  /// ledger on somebody's own device, the sign-up screen already says when an
+  /// address is taken, and sending a person to reset a password for an account
+  /// they never made is a worse outcome than the enumeration it would prevent.
+  /// What is fixed is the *rate*, plus the deliberate PBKDF2 below that makes each
+  /// of those attempts cost real CPU instead of being free.
   Future<AuthResult> logInWithEmail({required String email, required String password}) async {
     if (!validEmail(email)) return const AuthResult.fail(AuthFailure.invalidEmail);
     final who = normEmail(email);
+
+    // Checked before the database is even read, and before any hashing: a device
+    // serving a lockout must not be made to do 120,000 rounds of work per attempt,
+    // or the brake becomes the battery drain.
+    final dev = await guard.check(AuthGuard.deviceLogin);
+    if (dev.blocked) return AuthResult.throttled(dev.waitSeconds, _deviceLockedMessage);
+    final scope = AuthGuard.login(who);
+    final mine = await guard.check(scope);
+    if (mine.blocked) return AuthResult.locked(mine.waitSeconds);
 
     final rows = await _d.query('users',
         columns: ['id', 'pw_hash', 'pw_salt', 'pw_fails', 'pw_locked_until'],
         where: 'email = ?',
         whereArgs: [who],
         limit: 1);
-    if (rows.isEmpty) return const AuthResult.fail(AuthFailure.noAccount);
+    if (rows.isEmpty) {
+      // Costed on purpose. One PBKDF2 over a throwaway salt turns "is this address
+      // registered?" from a free question into a ~0.1s one, so even inside the
+      // allowance a script cannot walk an address list quickly. A person about to
+      // read an error message does not notice it.
+      pwDigest(password, _newSalt());
+      await guard.record(AuthGuard.deviceLogin);
+      return const AuthResult.fail(AuthFailure.noAccount);
+    }
 
     final id = asStr(rows.first['id']);
     final until = asIntOrNull(rows.first['pw_locked_until']) ?? 0;
     final now = nowMs();
-    if (until > now) return AuthResult.locked(((until - now) / 1000).ceil());
+    if (until > now) {
+      // Counted, even though this attempt was never checked against anything. A
+      // locked account that keeps being hammered is achieving nothing, but leaving
+      // the attempts uncounted would make them free — and free is the one thing a
+      // brake cannot afford to be. The message stays the account's own, because
+      // that is genuinely what is wrong, and the longer of the two waits is shown
+      // so neither timer runs out early.
+      final dev = await _deviceFail(accountId: id, email: who);
+      final mine = ((until - now) / 1000).ceil();
+      return AuthResult.locked(dev.waitSeconds > mine ? dev.waitSeconds : mine);
+    }
 
     final hash = rows.first['pw_hash'] as String?;
     final salt = rows.first['pw_salt'] as String?;
@@ -470,7 +573,7 @@ class AccountRepo {
       return const AuthResult.fail(AuthFailure.needsPassword);
     }
 
-    if (pwDigest(password, salt) != hash) {
+    if (!_sameDigest(pwDigest(password, salt), hash)) {
       final fails = (asIntOrNull(rows.first['pw_fails']) ?? 0) + 1;
       final patch = <String, Object?>{'pw_fails': fails};
       var wait = 0;
@@ -482,17 +585,74 @@ class AccountRepo {
       }
       await _d.update('users', patch, where: 'id = ?', whereArgs: [id]);
       await writeAudit(_d, userId: id, action: 'auth.badPassword', detail: 'try $fails');
+      await guard.record(scope);
+      final after = await _deviceFail(accountId: id, email: who);
+      if (after.blocked) return AuthResult.throttled(after.waitSeconds, _deviceLockedMessage);
       return wait > 0 ? AuthResult.locked(wait) : const AuthResult.fail(AuthFailure.wrongPassword);
     }
 
     await _d.update('users', {'pw_fails': 0, 'pw_locked_until': null, 'last_login_at': now},
         where: 'id = ?', whereArgs: [id]);
+    // Proving who you are forgives what came before it, on both counters — a
+    // household where somebody fumbled their password twice this morning should
+    // not be nearer a device lockout this afternoon.
+    await guard.clear(scope);
+    await guard.clear(AuthGuard.deviceLogin);
     await _settings.set(SKey.activeUserId, id);
     await writeAudit(_d, userId: id, action: 'auth.login', detail: 'email');
     await ensureSubscription(id);
     final user = (await byId(id))!;
     await _emit(CloudEventKind.login, user, accountId: id, extra: {'via': 'email'});
     return AuthResult.ok(user);
+  }
+
+  static const _deviceLockedMessage =
+      'Too many sign-in attempts on this device. Wait for the timer, then try '
+      'again — nothing is wrong with your account.';
+
+  /// Counts one failed sign-in against the whole device, and tells the owner when
+  /// that is the attempt the brake comes on.
+  ///
+  /// The owner's copy is the point. The audit row this sits beside stays on the
+  /// device that was attacked, so without an event the owner never learns that
+  /// somebody sat with a phone working through guesses — and it is a run of these
+  /// arriving from several devices, not one, that means something.
+  ///
+  /// Sent on the onset attempt only. Every attempt after it is the same fact
+  /// again, and a hundred rows saying it would bury the events the owner has to
+  /// act on.
+  Future<GuardVerdict> _deviceFail({required String accountId, required String email}) async {
+    final after = await guard.record(AuthGuard.deviceLogin);
+    if (after.justBlocked(AuthGuard.deviceLoginRule)) {
+      // Nothing about what was typed. The address being aimed at is the owner's
+      // own customer and is already on their list; a guessed password is not
+      // theirs to hold, and a guess is often somebody's real password elsewhere.
+      await CloudLedger.record(CloudEventKind.securityLockout,
+          accountId: accountId,
+          email: email,
+          extra: {
+            'scope': 'device-login',
+            'tries': after.fails,
+            'waitSeconds': after.waitSeconds,
+          });
+    }
+    return after;
+  }
+
+  /// Compares two hex digests without letting the comparison time say how much of
+  /// the string matched.
+  ///
+  /// `==` on a Dart string stops at the first differing byte, and the difference
+  /// is microseconds — unmeasurable across a network, but this comparison happens
+  /// in-process on the attacker's own device, where a patched build could time it
+  /// precisely. It costs nothing to not have the problem.
+  static bool _sameDigest(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
   }
 
   Future<bool> hasPassword(String userId) async {
@@ -541,7 +701,10 @@ class AccountRepo {
     if (rows.isEmpty) return const AuthResult.fail(AuthFailure.noAccount);
     final hash = rows.first['pw_hash'] as String?;
     final salt = rows.first['pw_salt'] as String?;
-    if (hash != null && hash.isNotEmpty && salt != null && pwDigest(current, salt) != hash) {
+    if (hash != null &&
+        hash.isNotEmpty &&
+        salt != null &&
+        !_sameDigest(pwDigest(current, salt), hash)) {
       return const AuthResult.fail(AuthFailure.wrongPassword);
     }
     return setPassword(userId: userId, password: next);
@@ -560,6 +723,19 @@ class AccountRepo {
     final who = normEmail(email);
     final user = await byEmail(who);
     if (user == null) return ResetStart(ResetRoute.noAccount, who);
+
+    // Rationed, because each request overwrites the last code. An attacker who
+    // cannot read the codes can still tap this button in a loop and make sure the
+    // real owner's code is always the one that was just thrown away — a lockout
+    // achieved without ever guessing anything.
+    //
+    // Recorded before the check, for the same reason as sign-up: a request that
+    // gets this far always succeeds, so there is no failure to count, and checking
+    // first would allow one request more than the rule says. The refused ones stop
+    // here, above the update, so the last code the person actually received stays
+    // the live one.
+    final cap = await guard.record(AuthGuard.reset(who));
+    if (cap.blocked) return ResetStart.tooMany(who, cap.waitSeconds);
 
     final code = (100000 + _rand.nextInt(900000)).toString();
     final salt = _newSalt();
@@ -626,7 +802,7 @@ class AccountRepo {
     if (hash == null || salt == null || expires <= nowMs() || fails >= 5) {
       return const AuthResult.fail(AuthFailure.badResetCode);
     }
-    if (pwDigest(code.trim(), salt) != hash) {
+    if (!_sameDigest(pwDigest(code.trim(), salt), hash)) {
       await _d.update('users', {'pw_reset_fails': fails + 1}, where: 'id = ?', whereArgs: [id]);
       return const AuthResult.fail(AuthFailure.badResetCode);
     }
@@ -643,6 +819,16 @@ class AccountRepo {
     await _settings.set(SKey.activeUserId, userId);
     await writeAudit(_d, userId: userId, action: 'auth.passwordReset', detail: via);
     final u = await byId(userId);
+    // A finished reset proves the person holds the address, so the counters that
+    // were counting their failed guesses have nothing left to protect against.
+    // Leaving them set would mean somebody who just fixed their password still
+    // could not sign in with it.
+    final mail = u?.email;
+    if (mail != null && mail.isNotEmpty) {
+      await guard.clear(AuthGuard.login(mail));
+      await guard.clear(AuthGuard.reset(mail));
+    }
+    await guard.clear(AuthGuard.deviceLogin);
     await _emit(CloudEventKind.login, u, accountId: userId, extra: {'via': 'reset-$via'});
   }
 
@@ -734,7 +920,7 @@ class AccountRepo {
     final want = await _settings.get(SKey.appLockHash) ?? '';
     if (want.isEmpty) return const PinCheck.ok();
 
-    if (pinDigest(pin, salt) == want) {
+    if (_sameDigest(pinDigest(pin, salt), want)) {
       await _settings.set(SKey.appLockFails, '0');
       await _settings.set(SKey.appLockUntil, '0');
       return const PinCheck.ok();
@@ -1014,7 +1200,7 @@ class AccountRepo {
   Future<PaymentStart> startPayment({
     required String userId,
     required PaymentQuote q,
-    required String method, // upi_intent | upi_qr | card | netbanking | coupon_full
+    required String method, // upi_intent | upi_manual | card | netbanking | coupon_full
     String? appHint,
     String? gateway,
   }) async {

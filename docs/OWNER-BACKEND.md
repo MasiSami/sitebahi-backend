@@ -7,8 +7,9 @@ admin** screen inside SITEBAHI itself.
 
 **And, if you want it,** the same script can take the money too, and switch Pro on
 by itself the moment a payment clears — no bank statement to check, no code to
-send back. That part is optional and it is **Part 4**; it needs a Razorpay account
-and nothing else. Parts 1 to 3 are free and need only a Gmail address.
+send back. That part is optional and it is **Part 4**; it needs a **PhonePe
+merchant account** (or a Razorpay one — the script takes either) and nothing else.
+Parts 1 to 3 are free and need only a Gmail address.
 
 **What it costs.** Nothing. No credit card, no Firebase project, no server, no
 monthly bill. Google Apps Script and Google Sheets are both free on an ordinary
@@ -62,10 +63,10 @@ on, and you still get the four numbers a publisher needs.
    the signature. That is fine while you are testing. Set it before you hand the
    app to anybody, or the endpoint will accept anything that finds the URL.
 
-   Two further properties — `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` — turn on
-   **automatic Pro activation**, where a buyer pays and Pro switches itself on
-   without you being involved at all. They are optional and they come later, in
-   Part 4. Everything below works without them.
+   Two further properties — your PhonePe **client id** and **client secret** —
+   turn on **automatic Pro activation**, where a buyer pays and Pro switches
+   itself on without you being involved at all. They are optional and they come
+   later, in Part 4. Everything below works without them.
 
 5. Click **Deploy ▸ New deployment**. Click the **gear** next to "Select type"
    and choose **Web app**. Then:
@@ -175,7 +176,8 @@ so nothing is ever lost to a column this script does not know about yet.
 ## When somebody says they have paid
 
 This is the path for money that arrived **by UPI, straight into your bank
-account** — a scanned QR, or a UPI app. It is the path every build has always had,
+account** — from a UPI app, or by the buyer pasting your UPI id into one. It is
+the path every build has always had,
 and it needs you for one reason only: a transfer into a personal VPA is announced
 to exactly one party, your own bank. No app can ask a bank whether ₹3,999 came in
 from a particular person, so somebody has to look. If you would rather nobody had
@@ -211,41 +213,95 @@ nothing at all:
 
 1. The buyer picks a plan and taps **Pay ₹… now**.
 2. The app asks your script for a payment page for that exact purchase. Your
-   script works the price out itself, asks Razorpay for a page, and hands back the
+   script works the price out itself, asks PhonePe for a page, and hands back the
    address. (It computes the price rather than trusting the app: a tampered build
    asking for a ₹1 link for a year gets a refusal, not a cheap year.)
-3. The buyer pays on Razorpay's own page — card, UPI, net banking or wallet. No
+3. The buyer pays on PhonePe's own page — UPI, card, net banking or wallet. No
    card number touches your app.
 4. The app asks your script "was that reference paid?" every four seconds, and
-   again whenever the buyer comes back to it. Your script asks Razorpay, and
+   again whenever the buyer comes back to it. Your script asks PhonePe, and
    **signs** its answer.
 5. On a signed `paid`, Pro turns on, and a `Paid` row and a `Pro on` row appear in
    your sheet — same rows you would have seen after minting a code by hand.
 
-### Setting it up
+**There is no webhook to set up, and that is deliberate.** A webhook would mean
+publishing a URL that anything on the internet can POST "this was paid" to, and
+your script would have to work out which POSTs to believe. Polling asks PhonePe
+directly and believes nothing it was not told by PhonePe, so there is no inbound
+path to forge. If a PhonePe screen offers you a webhook or callback URL, you can
+leave it blank.
 
-1. Open **[dashboard.razorpay.com](https://dashboard.razorpay.com)** and sign up.
-   Activating a live account needs **PAN and a bank account** — the same KYC any
-   gateway requires. You can do all of the below in **Test mode** first with test
-   keys; test keys create real pages that take fake cards, and the app cannot tell
-   the difference, so the whole flow is checkable before any real money moves.
-2. **Account & Settings ▸ API keys ▸ Generate key.** You get a **Key Id**
-   (`rzp_live_…` or `rzp_test_…`) and a **Key Secret**, shown once.
+### Setting it up with PhonePe
+
+1. Open **[business.phonepe.com](https://business.phonepe.com)** and register as a
+   merchant. Activating a live account needs **PAN, GST (if you have one) and a
+   bank account** — the same KYC any gateway requires, and it is the part that
+   takes a day or two on their side. Nothing else here waits on it.
+2. In the business dashboard, find your API credentials. PhonePe has changed this
+   screen more than once, so look for whichever of these you have:
+
+   - **Developer Settings ▸ API Keys** (the current "PG Checkout v2" dashboard) —
+     shows a **Client ID**, a **Client Secret** and a **Client Version**.
+   - **Developer Settings ▸ Production/UAT credentials** (the older dashboard) —
+     shows a **Merchant ID**, a **Salt Key** and a **Salt Index**.
+
+   You only need one of the two sets. The script works out which generation of the
+   API you are on from which properties you filled in, so you do not have to know
+   or care which dashboard you were given.
+
 3. Back in your Apps Script project: **gear icon ▸ Script Properties ▸ Add script
-   property**, twice:
+   property**. Fill in **one** of these groups:
+
+   **If your dashboard showed a Client ID:**
 
    | Property | Value |
    | --- | --- |
-   | `RAZORPAY_KEY_ID` | The Key Id from step 2. |
-   | `RAZORPAY_KEY_SECRET` | The Key Secret from step 2. |
+   | `PHONEPE_CLIENT_ID` | The Client ID. Usually starts `SU25…`, or `TEST-M…` for a sandbox one. |
+   | `PHONEPE_CLIENT_SECRET` | The Client Secret shown next to it. |
+   | `PHONEPE_CLIENT_VERSION` | The Client Version, usually `1`. Leave it out and the script uses `1`. |
+
+   **If your dashboard showed a Salt Key:**
+
+   | Property | Value |
+   | --- | --- |
+   | `PHONEPE_MERCHANT_ID` | The Merchant ID. |
+   | `PHONEPE_SALT_KEY` | The Salt Key. |
+   | `PHONEPE_SALT_INDEX` | The Salt Index, usually `1`. Leave it out and the script uses `1`. |
 
    Then **Save script properties**. That is the whole setup. Properties apply the
    moment you save them — no new deployment, and **no app rebuild**. Copies of the
    app already on people's phones start activating automatically.
 
-4. Optional: `MONTHLY_PAISE`, the price of one month in paise (default `399900`,
-   i.e. ₹3,999). Set it only if you change the price in the app, so the two cannot
-   drift apart and start refusing each other's figures.
+4. Optional properties:
+
+   | Property | What it does |
+   | --- | --- |
+   | `PHONEPE_ENV` | `test` points the script at PhonePe's sandbox instead of the live hosts. Default `live`. |
+   | `MONTHLY_PAISE` | The price of one month in paise (default `399900`, i.e. ₹3,999). Set it only if you change the price in the app, so the two cannot drift apart and start refusing each other's figures. |
+   | `PHONEPE_OAUTH_BASE`, `PHONEPE_PG_BASE`, `PHONEPE_HERMES_BASE` | Override a base URL if PhonePe moves a host. Without these, a moved host would mean editing the script; with them it is one paste. You will almost certainly never need them. |
+
+### Checking the credentials without spending a rupee
+
+Open this in a browser, with your own `OWNER_KEY`:
+
+```
+https://script.google.com/macros/s/YOUR_ID/exec?action=paycheck&key=YOUR_OWNER_KEY
+```
+
+It says which provider and which API generation it detected, whether the
+credentials were **accepted by PhonePe**, and what redirect address it will send
+buyers back to. It creates nothing and charges nothing. It never prints a secret,
+not even its length.
+
+If it says `auth: ok`, your credentials work. If it says `SHARED_SECRET missing`,
+fix that first — that is the one misconfiguration that takes real money and does
+not switch Pro on.
+
+### Using Razorpay instead
+
+The script still takes Razorpay, unchanged. Set `RAZORPAY_KEY_ID` and
+`RAZORPAY_KEY_SECRET` from **Account & Settings ▸ API keys ▸ Generate key** and
+leave the PhonePe properties empty. If both are filled in, PhonePe wins.
 
 ### `SHARED_SECRET` stops being optional here
 
@@ -261,22 +317,35 @@ fine; the automation simply is not. Set the property and it works.
 
 ### What it costs, and what it does not
 
-- Razorpay keeps roughly **2% + GST** of each payment. UPI-direct keeps 100%, and
-  stays on the checkout screen underneath — nothing is removed.
-- The Key Secret can issue refunds and read every transaction on your account.
-  That is exactly why it lives in your script's properties, which only your Google
-  account can see, and **never inside the app**. Anyone can take an APK apart.
-- Your script never sees a card number. Razorpay's page takes those.
+- A gateway keeps a cut of each payment — PhonePe's UPI rate is typically the
+  lowest of the options and cards cost more; check your own dashboard for the
+  figure on your account. UPI-direct keeps 100%, and stays on the checkout screen
+  underneath — nothing is removed.
+- The client secret (or salt key) can read every transaction on your account, and
+  on most accounts issue refunds. That is exactly why it lives in your script's
+  properties, which only your Google account can see, and **never inside the app**.
+  Anyone can take an APK apart.
+- Your script never sees a card number. PhonePe's page takes those.
 - It also fixes the payee-name complaint UPI could never answer. A `upi://` link
   carries a payee name and every UPI app throws it away and shows the name your
-  **bank** has on the account instead. A gateway page shows the name registered
-  with the gateway.
+  **bank** has on the account instead. A gateway page shows the business name
+  registered with the gateway. **Whatever you register as your PhonePe display
+  name is what buyers will see** — that is the field to get right.
 
-### Checking that it works, without spending anything
+### Checking that it works end to end
 
-Use test keys, buy a plan in the app, and pay with Razorpay's test card
-`4111 1111 1111 1111`, any future expiry, any CVV. Watch the app: "Waiting for the
-payment…" should turn into "Payment received — Pro is on." within a few seconds.
+`?action=paycheck` proves the credentials. It does not prove a payment, because
+nothing but a payment does. Two ways:
+
+- **Sandbox.** Set `PHONEPE_ENV=test` with sandbox credentials, buy a plan, and pay
+  on the page PhonePe shows. Nothing real moves.
+- **One rupee, live.** Set `MONTHLY_PAISE=100` for a minute, buy one month, pay it
+  yourself, watch Pro come on, then set the price back. This is the only test that
+  exercises the live credentials, the live hosts and your own bank account at once,
+  and it costs a rupee.
+
+Either way, watch the app: "Waiting for the payment…" should turn into "Payment
+received — Pro is on." within a few seconds.
 Your sheet grows a **`payments`** tab, one row per purchase, with the reference,
 the amount, the plan, the buyer, and the `pay_…` id a refund would need.
 
@@ -317,7 +386,9 @@ And for automatic activation (Part 4):
 
 | What the buyer sees | What it means |
 | --- | --- |
-| **"The owner has not connected a payment gateway yet."** | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` are not both set. The UPI path below it still works. |
+| **"The owner has not connected a payment gateway yet."** | No complete credential pair is set — `PHONEPE_CLIENT_ID` **and** `PHONEPE_CLIENT_SECRET`, or `PHONEPE_MERCHANT_ID` **and** `PHONEPE_SALT_KEY`, or both Razorpay keys. Half a pair counts as none. The UPI path below it still works. Run `?action=paycheck` to see which. |
+| **"KEY_NOT_CONFIGURED"** or **"AUTHORIZATION_FAILED"** in the error | PhonePe refused the credentials themselves — usually live keys against the sandbox host or the reverse. Check `PHONEPE_ENV`, then run `?action=paycheck`. |
+| Buyer taps **"Open again"** and gets a fresh page each time | Correct, and unavoidable: PhonePe will not re-issue a checkout URL for an order it has already created. Each tap is a new attempt under the same purchase, and the `attempt` column in the `payments` tab counts them. If somebody pays twice, a `dupPaid` cell appears on that row with the second transaction id — refund it from your PhonePe dashboard. |
 | **"…could not prove it — SHARED_SECRET is not set."** | Exactly that. The payment is real; set the property and the next one activates by itself. Activate this one with `scripts\mint_code.bat` from the reference they send you. |
 | **"…did not verify against this build."** | `SHARED_SECRET` and the build's `SITEBAHI_ACTIVATION_SECRET` are different strings. Same fix as the "given up on" row above. |
 | **"The owner's endpoint is an older version."** | The deployed script predates Part 4. Paste the current `Code.gs` in and **Deploy ▸ Manage deployments ▸ New version**. |
@@ -338,10 +409,13 @@ Nothing in the app is tied to Apps Script. It speaks four plain HTTPS requests �
 a POST of one JSON event, a `GET ?key=…&limit=…` that answers `{"events":[…]}`,
 and (only if you did Part 4) a `POST ?action=paylink` that answers
 `{"ok":true,"url":…}` and a `GET ?action=paystatus&ref=…` that answers a signed
-`{"ok":true,"state":"paid",…}`. Anything that answers those can replace this: a
+`{"ok":true,"state":"paid",…}`. The app has never spoken to a payment provider and
+does not know which one you use — swapping PhonePe for Razorpay or anything else is
+a properties change on the script, with no rebuild and nothing reinstalled.
+Anything that answers those four requests can replace this: a
 Cloud Function in front of Firestore, a rented VPS, a Cloudflare Worker. Point
 `events_url` at it and rebuild; nothing else in the app changes. `docs/FIREBASE.md`
-covers the Firebase route if you ever want it. Swapping Razorpay for another
+covers the Firebase route if you ever want it. Swapping the gateway for another
 gateway is smaller still — three functions in `Code.gs`, marked as such.
 
 The sheet is unlikely to be the thing that gives out first, though. Apps Script
