@@ -65,7 +65,7 @@ class SiteBahiApp extends StatelessWidget {
       darkTheme: AppTheme.dark(),
       themeMode: app.themeMode,
       home: const _Gate(),
-      onGenerateRoute: _onGenerateRoute,
+      onGenerateRoute: appRouteFor,
       // A stray unknown route must not black-screen the app.
       onUnknownRoute: (s) => MaterialPageRoute(builder: (_) => _NotFound(name: s.name ?? '?')),
     );
@@ -76,7 +76,15 @@ class SiteBahiApp extends StatelessWidget {
 // routing
 // ---------------------------------------------------------------------------
 
-Route<dynamic>? _onGenerateRoute(RouteSettings s) {
+/// Resolves a route name to a screen.
+///
+/// Public, though nothing outside this file navigates by calling it, because the
+/// store-build guards below are a compliance promise — Plans and Checkout must be
+/// unreachable in a Play or App Store edition — and a promise made to Google and
+/// Apple in a listing questionnaire should be provable by the test suite rather
+/// than by reading the source. `test/store_build_test.dart` hands route names
+/// straight to this and asserts what comes back.
+Route<dynamic>? appRouteFor(RouteSettings s) {
   final args = s.arguments;
 
   Route<T> page<T>(Widget child, {bool fullscreen = false}) => MaterialPageRoute<T>(

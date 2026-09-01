@@ -21,8 +21,8 @@ REM So this script does the same builds with two changes:
 REM
 REM   * it stops the Gradle daemon between every step, which hands ~2-3 GB of
 REM     commit back to Windows before the next AOT compile starts, and
-REM   * it skips analyze and the 295 tests, because build_android.bat has just
-REM     run them and they cost two minutes and one more Dart VM each time.
+REM   * it skips analyze and the test suite, because build_android.bat has just
+REM     run them and they cost a few minutes and one more Dart VM each time.
 REM
 REM Use build_android.bat normally. Use this one when the box is tight, or after
 REM build_android.bat has already gone green on analyze and tests and only the

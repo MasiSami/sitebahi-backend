@@ -18,6 +18,7 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sitebahi/core/config.dart';
 import 'package:sitebahi/core/db.dart';
 import 'package:sitebahi/core/models.dart';
 import 'package:sitebahi/data/account_repo.dart';
@@ -309,6 +310,11 @@ void main() {
     });
   });
 
+  // The paywall itself, and therefore only the direct edition. A Play or App
+  // Store build has no paid tier at all — `AccountRepo.entitlements` returns Pro
+  // to everyone before it looks at a subscription row — so "not Pro until it is
+  // paid for" is false there by design, not by accident. What a store build does
+  // instead is asserted in `test/store_build_test.dart`, which runs both ways.
   group('Pro is granted only once, and only while paid', () {
     test('submitting a UTR does not grant Pro', () async {
       // The money has left the buyer's account, but nothing here can see it
@@ -389,7 +395,7 @@ void main() {
       expect(r.message, contains('no longer waiting'));
       expect((await repo.entitlements(user)).isPro, isFalse);
     });
-  });
+  }, skip: AppConfig.isStoreBuild ? 'no paid tier in a "${AppConfig.store}" build' : null);
 
   /// The row that lets an abandoned gateway payment be found again.
   ///

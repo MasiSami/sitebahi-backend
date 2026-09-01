@@ -85,6 +85,16 @@ VER="$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml | head -1)"
 [[ -n "$VER" ]] || VER="1.0.0"
 
 BUILD_ARGS=(--release)
+# Only the appstore mode carries the store edition; a device or ad-hoc build is
+# for the publisher's own testing and keeps the paid tier. The tests get the same
+# define as the compiler, because AppConfig.store is a String.fromEnvironment:
+# without it, the suite only ever exercises the direct edition, and the store
+# guards (no price anywhere, checkout unreachable, everything unlocked) would go
+# to Apple untested. test/store_build_test.dart asserts whichever edition it was
+# compiled into, so with this set, the branches inside the .ipa are the branches
+# that just passed.
+STORE_DEFINE=()
+[[ "$MODE" == "appstore" ]] && STORE_DEFINE=(--dart-define=SITEBAHI_STORE=appstore)
 if [[ -n "${SITEBAHI_BUILD_NUMBER:-}" ]]; then
   BUILD_ARGS+=(--build-number="$SITEBAHI_BUILD_NUMBER")
 fi
@@ -100,7 +110,7 @@ else
   step 3 "Running tests..."
   # One file at a time: several suites open a real SQLite database and override
   # the target platform, and in parallel they see each other's state.
-  flutter test --concurrency=1
+  flutter test --concurrency=1 "${STORE_DEFINE[@]+"${STORE_DEFINE[@]}"}"
 fi
 
 # --------------------------------------------------------------------------

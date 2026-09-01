@@ -132,7 +132,15 @@ echo  [4/6] Running tests...
 REM One file at a time: several suites open a real SQLite database and override
 REM the target platform, and running those in parallel makes them see each
 REM other's state.
-call flutter test --concurrency=1 || goto :fail
+REM
+REM %STOREDEF% is passed to the tests too, not only to the compiler below. It has
+REM to be: AppConfig.store is a String.fromEnvironment, so without the define the
+REM suite only ever exercises the direct edition, and the six store guards - no
+REM price row, no reachable checkout, everything unlocked - would ship to Google
+REM untested. test\store_build_test.dart has an arm for each edition and asserts
+REM whichever one it was compiled into, so with the define set, the branches that
+REM go into this AAB are the branches that just passed.
+call flutter test --concurrency=1 %STOREDEF% || goto :fail
 
 echo  [5/6] Building...
 call :read_secrets

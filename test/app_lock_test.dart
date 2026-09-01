@@ -193,13 +193,20 @@ void main() {
   });
 
   group('store builds', () {
-    test('a direct build starts on the free tier', () {
-      // The default `SITEBAHI_STORE` is `direct`, so this is what the test VM
-      // sees. The store branch is proven by construction below rather than by
-      // re-running the suite with a --dart-define.
-      expect(AppConfig.isStoreBuild, isFalse);
-      expect(Entitlements.initial.isPro, isFalse);
-      expect(Entitlements.initial.siteLimit, AppConfig.freeSiteLimit);
+    test('the tier a new install starts on matches the edition', () {
+      // Both editions are asserted here because both ship. The default
+      // `SITEBAHI_STORE` is `direct`, so a plain `flutter test` takes the second
+      // arm; `flutter test --dart-define=SITEBAHI_STORE=play` takes the first,
+      // which is what `scripts/build_android.bat play` runs before it builds an
+      // AAB. The wiring behind the flag — hidden rows, unreachable checkout — is
+      // in `test/store_build_test.dart`.
+      if (AppConfig.isStoreBuild) {
+        expect(Entitlements.initial.isPro, isTrue);
+        expect(Entitlements.initial.canAddSite(9999), isTrue);
+      } else {
+        expect(Entitlements.initial.isPro, isFalse);
+        expect(Entitlements.initial.siteLimit, AppConfig.freeSiteLimit);
+      }
     });
 
     test('the pro shape has no site limit worth hitting and unlocks every gate', () {
