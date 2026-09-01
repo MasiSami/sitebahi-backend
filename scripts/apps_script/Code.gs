@@ -1561,7 +1561,7 @@ function _cell(v, max) {
   // turned every timestamp into a string there while working in production.
   if (typeof v === 'number' || typeof v === 'boolean') return v;
   if (Object.prototype.toString.call(v) === '[object Date]') return v;
-  var s = String(v).replace(/[ -]/g, '');
+  var s = String(v).replace(/[\x00-\x1f\x7f]/g, '');
   var cap = max || 300;
   if (s.length > cap) s = s.substring(0, cap) + '…';
   // Leading whitespace first: " =1+1" is still a formula to Sheets, and a tab or
