@@ -303,12 +303,44 @@ class AppState extends ChangeNotifier {
     return r;
   }
 
+  /// Brings the app up to date after somebody signs in, and — the important part
+  /// — tells the router they are in before doing any of the rest.
+  ///
+  /// The order here is a bug fix, not a preference. [landing] reads nothing but
+  /// [user], so the identity load is the only step that decides which screen is
+  /// shown; sites, rates and the alert badge are what that screen fills itself
+  /// with afterwards. When all four were awaited before the single
+  /// `notifyListeners`, anything that threw in the last three — one bad row, a
+  /// column a migration had not reached yet — meant the notify never ran, the
+  /// router never rebuilt, and the Log in button span for ever on a sign-in that
+  /// had in fact already succeeded and written itself to the database. Closing
+  /// the app and opening it again went straight to the home screen, which is the
+  /// clearest possible proof that the only thing broken was this notification.
+  ///
+  /// So: identity, notify, then the decoration, each guarded on its own. A
+  /// failure now costs an empty list on a screen that has a refresh on it, which
+  /// is recoverable, instead of a door that will not open.
   Future<void> _afterSignIn() async {
     await _loadIdentity();
-    await refreshSites();
-    await refreshRates();
-    await refreshAlerts();
     notifyListeners();
+    await _refreshAfterSignIn();
+  }
+
+  /// The three secondary loads, each allowed to fail without taking the other two
+  /// or the sign-in with it. Errors are swallowed rather than logged because
+  /// every one of these screens has its own retry and its own empty state.
+  Future<void> _refreshAfterSignIn() async {
+    for (final load in <Future<void> Function()>[
+      refreshSites,
+      refreshRates,
+      refreshAlerts,
+    ]) {
+      try {
+        await load();
+      } catch (_) {
+        // Deliberately ignored — see above.
+      }
+    }
   }
 
   Future<void> saveProfile({
@@ -497,19 +529,27 @@ class AppState extends ChangeNotifier {
       sitesLoading = true;
       notifyListeners();
     }
-    final list = await sitesRepo.list();
-    final totals = await sitesRepo.totalsBySite();
-    final trend = await sitesRepo.expenseTrend(days: spendWindowDays);
-    _sites = list;
-    _totals = totals;
-    spendSeries = trend;
-    var g = const SiteTotals();
-    for (final s in list) {
-      g = g + (totals[s.id] ?? const SiteTotals());
+    // try/finally for the flag, because the three reads below can throw and
+    // `sitesLoading` left true is a spinner that never stops on the app's main
+    // screen. The exception is still allowed out — the caller decides whether an
+    // empty list is worth a message — but the screen it lands on is a screen a
+    // person can pull down to refresh rather than one that has hung.
+    try {
+      final list = await sitesRepo.list();
+      final totals = await sitesRepo.totalsBySite();
+      final trend = await sitesRepo.expenseTrend(days: spendWindowDays);
+      _sites = list;
+      _totals = totals;
+      spendSeries = trend;
+      var g = const SiteTotals();
+      for (final s in list) {
+        g = g + (totals[s.id] ?? const SiteTotals());
+      }
+      grandTotal = g;
+    } finally {
+      sitesLoading = false;
+      notifyListeners();
     }
-    grandTotal = g;
-    sitesLoading = false;
-    notifyListeners();
   }
 
   void setQuery(String q) {

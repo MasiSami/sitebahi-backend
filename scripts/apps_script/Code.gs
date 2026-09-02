@@ -1644,6 +1644,24 @@ function _propCheck() {
   // unset secret looks like from the outside.
   out.signaturesChecked = !!_prop('SHARED_SECRET');
   out.gatewayConfigured = !!_gwKeys();
+  // Whether this script may send email, asked rather than assumed.
+  //
+  // Reading the quota is the cheapest way to find out: without the mail
+  // permission the read itself throws, and with it the number is the second thing
+  // the owner wants to know anyway. This is here because "the reset code never
+  // arrives" has exactly one likely cause and it is invisible everywhere else —
+  // deploying a new version does not ask for a permission the script did not need
+  // before, so the owner has to run a function in the editor once and accept it.
+  try {
+    out.mailQuotaLeft = MailApp.getRemainingDailyQuota();
+    out.mailReady = true;
+  } catch (err) {
+    out.mailReady = false;
+    out.mailDetail = 'This script is not yet allowed to send email, so reset codes '
+      + 'cannot go out. Open the Apps Script editor, pick any function in the '
+      + 'toolbar, press Run, and accept the permission that asks to send email as '
+      + 'you. It is asked for once and never again.';
+  }
   return _json(out);
 }
 
@@ -1849,6 +1867,18 @@ function _resetMail(e) {
   } catch (err) {
     // Never the raw exception: MailApp puts the recipient address in some of its
     // messages, and this reply goes back over the wire to whoever asked.
+    //
+    // But one cause is worth separating, because it is the one that will happen
+    // and the one nobody guesses. Adding MailApp to this script changed the
+    // permissions it needs, and Apps Script does NOT ask for the new one when a
+    // version is deployed — the owner has to run a function in the editor once
+    // and accept "Send email as you". Until they do, every send throws here, and
+    // a flat 'send-failed' sends them looking at their mail quota, their address
+    // regex and their deployment settings, none of which are the problem.
+    var why = String((err && err.message) || err || '');
+    if (/permission|authoriz|scope/i.test(why)) {
+      return _json({ ok: false, error: 'not-authorized' });
+    }
     return _json({ ok: false, error: 'send-failed' });
   }
 }

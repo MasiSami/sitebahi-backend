@@ -63,6 +63,7 @@ void main() {
       'bad-code',
       'unknown-action',
       'send-failed',
+      'not-authorized',
       'empty body',
       'body too large',
       'something-nobody-has-thought-of',

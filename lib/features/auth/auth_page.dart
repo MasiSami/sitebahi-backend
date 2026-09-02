@@ -219,13 +219,28 @@ class _AuthPageState extends State<AuthPage> {
     });
 
     final app = context.read<AppState>();
-    final r = _adopting
-        ? await app.adoptPassword(email: email, password: password)
-        : _mode == _Mode.signup
-            ? await app.signUpWithEmail(name: _name.text.trim(), email: email, password: password)
-            : await app.logInWithEmail(email: email, password: password);
+    final AuthResult r;
+    try {
+      r = _adopting
+          ? await app.adoptPassword(email: email, password: password)
+          : _mode == _Mode.signup
+              ? await app.signUpWithEmail(name: _name.text.trim(), email: email, password: password)
+              : await app.logInWithEmail(email: email, password: password);
+    } catch (e) {
+      // A spinner that never stops is the worst way for this screen to fail: the
+      // person has no error to read, no button to press again, and no way to tell
+      // a wrong password from a broken app. Whatever went wrong below — and the
+      // sign-in may well have succeeded before it did — the button comes back.
+      if (mounted) {
+        _fail('Could not finish signing in. Close the app, open it again, and try '
+            'once more. Your records are safe on this device.');
+      }
+      return;
+    }
     if (!mounted) return;
     // On success the router rebuilds from AppState.landing — nothing to push.
+    // `_busy` is deliberately left true on that path: this screen is about to be
+    // replaced, and clearing it would flash an enabled button first.
     if (r.ok) return;
 
     switch (r.failure) {

@@ -165,6 +165,14 @@ class EndpointResetMailer implements ResetMailer {
       'send-failed' =>
         'The owner\'s endpoint tried to send the email and could not. Ask the '
             'owner for a code instead.',
+      // Separated from send-failed because it is the one failure with a remedy,
+      // and the remedy belongs to the owner rather than to the person locked out.
+      // Worded so that reading it down a phone line is enough to get it fixed.
+      'not-authorized' =>
+        'The owner has not switched on email sending yet, so no code could be '
+            'sent. Ask the owner for a code now — and tell them to open their Apps '
+            'Script editor, run any function once, and accept the permission that '
+            'asks to send email. It is asked for once and never again.',
       _ => 'No email was sent ($err). Ask the owner for a code instead.',
     });
   }
