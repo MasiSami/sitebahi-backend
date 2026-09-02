@@ -52,7 +52,12 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
   }
 
   Future<void> _restore(Site s) async {
-    await context.read<AppState>().restoreSite(s.id);
+    try {
+      await context.read<AppState>().restoreSite(s.id);
+    } catch (_) {
+      if (mounted) showSnack(context, '${s.name} could not be restored. Try again.', error: true);
+      return;
+    }
     if (!mounted) return;
     showSnack(context, '${s.name} restored.');
     await _load();
@@ -62,14 +67,26 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
     final ok = await confirm(
       context,
       title: 'Erase ${s.name} for good?',
-      message: 'Every day, entry, bill and payment recorded against this site is '
-          'deleted permanently. This cannot be undone — not even by restoring a '
-          'backup taken after now.',
+      message: 'Every day, entry, bill and payment recorded against this site goes, '
+          'and so do its workers, materials, machinery, photos and files. Anything '
+          'you marked company-wide stays. This cannot be undone — not even by '
+          'restoring a backup taken after now.',
       yes: 'Erase forever',
       destructive: true,
     );
     if (!ok || !mounted) return;
-    await context.read<AppState>().sitesRepo.purge(s.id);
+    // Said plainly on failure rather than silently: the person has just agreed to
+    // lose the site for good, so "erased" must not appear over a site that is
+    // still there.
+    try {
+      await context.read<AppState>().purgeSite(s.id);
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, '${s.name} could not be erased. Nothing was lost — try again.',
+            error: true);
+      }
+      return;
+    }
     if (!mounted) return;
     showSnack(context, '${s.name} erased.');
     await _load();

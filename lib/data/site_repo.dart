@@ -7,6 +7,9 @@
 /// never drift from the line items.
 library;
 
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../core/db.dart';
@@ -137,12 +140,73 @@ class SiteRepo {
     });
   }
 
-  /// Permanent. Cascades through every child table via FK.
+  /// Tables that hold a site's rows behind a *nullable* `site_id` and no foreign
+  /// key, so SQLite will not take them when the site row goes. `NULL` means
+  /// "company wide" in every one of them, which is exactly why the column had to
+  /// stay nullable — and exactly why `WHERE site_id = ?` is the right sweep: it
+  /// takes the rows that were created for this site and leaves the company-wide
+  /// ones alone.
+  static const _orphanTables = <String>[
+    'labour',
+    'materials', // its `inventory_txns` follow via ON DELETE CASCADE
+    'machinery',
+    'documents', // files handled separately below
+    'alerts',
+    'calc_history',
+  ];
+
+  /// Permanent, and it has to mean it: the recycle bin promises "erased for
+  /// good", there is no undo, and a purge that leaves rows behind is a promise
+  /// broken about somebody's data.
+  ///
+  /// This used to be a single `DELETE FROM sites`, on the belief — written in the
+  /// comment — that every child table cascaded. Seven of them do: `site_days`
+  /// (and `day_entries` under it), `work_items`, `measurements`, `ra_bills` (and
+  /// `ra_bill_items`), `site_payments`, `issues` and `work_rates` all declare
+  /// `FOREIGN KEY(site_id) REFERENCES sites(id) ON DELETE CASCADE`. The six in
+  /// [_orphanTables] do not, so every worker, material, machine, document and
+  /// alert recorded against the site stayed in the database pointing at an id
+  /// that no longer existed — the alerts even kept counting towards the unread
+  /// badge while refusing to open, and the photos kept their bytes on the phone.
+  ///
+  /// The file deletion lives here rather than in a caller because there is only
+  /// one honest place for it: one call, one promise. `lib/data` otherwise touches
+  /// no files, and this is the deliberate exception.
   Future<void> purge(String id) async {
+    // Read before the rows go. Attachments are stored under `docs/<siteId>/`, so
+    // the directory covers the normal case; the paths cover anything that was
+    // ever stored elsewhere.
+    final docs = await _d.query('documents',
+        columns: ['file_path'], where: 'site_id = ?', whereArgs: [id]);
+
     await _d.transaction((tx) async {
+      for (final t in _orphanTables) {
+        await tx.delete(t, where: 'site_id = ?', whereArgs: [id]);
+      }
       await tx.delete('sites', where: 'id = ?', whereArgs: [id]);
+      await enqueueOutbox(tx, entity: 'sites', entityId: id, op: 'purge');
       await writeAudit(tx, action: 'site.purge', entity: 'sites', entityId: id);
     });
+
+    // Rows first, files second, and a failure to unlink is swallowed: the ledger
+    // is already gone, and refusing the whole purge over one file locked by the
+    // OS would leave the user staring at a site they were told was erased.
+    for (final r in docs) {
+      final path = asStr(r['file_path']);
+      if (path.isEmpty) continue;
+      try {
+        final f = File(path);
+        if (f.existsSync()) await f.delete();
+      } on Object {
+        // Nothing to do about it, and nothing worth failing for.
+      }
+    }
+    try {
+      final dir = Directory(p.join((await AppDb.instance.filesDir('docs')).path, id));
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    } on Object {
+      // Same reasoning.
+    }
   }
 
   Future<List<Site>> recycleBin() async {

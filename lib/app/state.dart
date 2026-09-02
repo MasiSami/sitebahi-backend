@@ -671,6 +671,17 @@ class AppState extends ChangeNotifier {
     await refreshRates();
   }
 
+  /// The recycle bin's "Erase forever". Goes through here rather than straight to
+  /// the repo because a purge takes the site's alerts with it, and the unread
+  /// badge is cached on this object — leave it stale and the bell keeps counting
+  /// an alert that can no longer be opened.
+  Future<void> purgeSite(String id) async {
+    await sitesRepo.purge(id);
+    await refreshSites(silent: true);
+    await refreshRates();
+    await refreshAlerts();
+  }
+
   /// Called by day/entry editors after any write. Refreshes the rollups the
   /// home grid shows without rebuilding the whole list from scratch.
   Future<void> siteChanged(String siteId) async {
