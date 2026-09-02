@@ -706,7 +706,10 @@ class _DataState extends State<_Data> {
           'bill and payment — is replaced by what is inside\n\n'
           '${file.uri.pathSegments.last}\n\n'
           'A copy of your current data is saved first, so this can be undone by '
-          'restoring that copy.',
+          'restoring that copy.\n\n'
+          'Photos and files are not inside a backup. The ones on this device stay '
+          'where they are, and anything the backup refers to that is not here will '
+          'show as missing.',
       yes: 'Replace',
       destructive: true,
     );
@@ -757,7 +760,8 @@ class _DataState extends State<_Data> {
           'and photo on this device is deleted. The recycle bin does not catch '
           'this and there is no undo.\n\n'
           'Your sign-in, your plan and your backup files are kept — so if you might '
-          'want any of this back, close this and press Back up now first.',
+          'want any of this back, close this and press Back up now first. A backup '
+          'brings the ledger back but not the photos, which are never inside one.',
       yes: 'Continue',
       no: 'Cancel',
       destructive: true,
@@ -799,17 +803,25 @@ class _DataState extends State<_Data> {
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final last = int.tryParse(app.pref(SKey.lastBackupAt));
+    final kept = _backups.isEmpty
+        ? 'No backup taken yet. A backup is a single file you can keep in Drive or '
+            'on a pen drive and restore on any device.'
+        : '${_backups.length} backup${_backups.length == 1 ? '' : 's'} kept on this device. '
+            'The newest is ${_backups.first.uri.pathSegments.last} (${Backup.size(_backups.first)}).';
 
     return _Block(
       title: 'Your data',
       subtitle: 'It lives on this device, not on a server',
       icon: Icons.storage_outlined,
       footer: Text(
-        _backups.isEmpty
-            ? 'No backup taken yet. A backup is a single file you can keep in '
-                'Drive or on a pen drive and restore on any device.'
-            : '${_backups.length} backup${_backups.length == 1 ? '' : 's'} kept on this device. '
-                'The newest is ${_backups.first.uri.pathSegments.last} (${Backup.size(_backups.first)}).',
+        // The "not inside it" sentence is not a detail. A backup is one SQLite
+        // snapshot, and every screen that offers a destructive button points at
+        // this one as the way back — so somebody who believes their photos are in
+        // that file will press those buttons expecting the photos to return.
+        '$kept'
+        '\n\nIt holds the ledger — every site, day, entry, bill and payment. The '
+        'photos and files you attached are not inside it; keep those yourself if '
+        'they matter.',
       ),
       children: [
         _Row(

@@ -143,7 +143,8 @@ class _AppLockScreenState extends State<AppLockScreen> {
           'Every site, day, entry, bill and photo goes, and so do the backup files '
           'kept inside the app. A backup you have already saved or sent somewhere '
           'else is still yours — install again and restore that instead of doing '
-          'this.',
+          'this. It brings the ledger back, though not the photos: those are never '
+          'inside a backup file.',
       yes: 'Erase and start over',
       no: 'Keep trying',
       destructive: true,
