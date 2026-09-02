@@ -42,6 +42,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:meta/meta.dart';
 
 import '../core/config.dart';
 import 'cloud_ledger.dart';
@@ -110,12 +111,66 @@ class HttpEventSink implements CloudSink {
     // else — so a header-only signature would be unverifiable by the very
     // backend this ships with. The header stays because a real server later on
     // is the place a signature belongs, and both cover the same bytes.
+    final signature = eventSignature(body);
     final signed = endpoint.replace(queryParameters: {
       ...endpoint.queryParameters,
-      'sig': eventSignature(body),
+      'sig': signature,
     });
-    await httpPostText(signed, body, timeout: timeout, signature: eventSignature(body));
+    checkReply(await httpPostText(signed, body, timeout: timeout, signature: signature));
   }
+
+  /// Throws unless the endpoint actually said it wrote the row.
+  ///
+  /// This exists because of one thing an Apps Script web app cannot do: set an
+  /// HTTP status code. A rejected request is answered with Google's own HTML error
+  /// page **at status 200**, and a web app deployed to "Only myself" answers
+  /// Google's sign-in page the same way. [httpPostText] throws on a bad status and
+  /// so throws on neither. Before this check, both of those were read as a
+  /// successful send — [CloudLedger.flush] marked the row `synced_at` and dropped
+  /// it from the outbox. An owner who picked the wrong access setting lost every
+  /// event they would ever record and saw an empty Master admin screen with
+  /// nothing anywhere to say why.
+  ///
+  /// Throwing is what keeps the row in the outbox to be tried again, which is also
+  /// what makes a server-side rate limit safe to add: `throttled` means later, not
+  /// never, and only [CloudLedger]'s own attempt ceiling ends the retrying.
+  @visibleForTesting
+  static void checkReply(String text) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      throw const EventsApiError(_notJsonMessage);
+    }
+    if (decoded is! Map) throw const EventsApiError(_notJsonMessage);
+    final m = decoded.cast<String, Object?>();
+    // `true` and not `== true`-ish: Apps Script sends the string "true" about half
+    // the time when a value has been through a spreadsheet cell, and a reply this
+    // app cannot read confidently is one it must not act on.
+    if (m['ok'] == true) return;
+    final err = '${m['error'] ?? 'refused'}';
+    throw EventsApiError(switch (err) {
+      // Not an error the owner needs to see, but still not a write: the endpoint
+      // is asking for this row later. Worded plainly because it can appear beside
+      // a queue count on the sync screen.
+      'throttled' => 'The owner\'s endpoint is busy and asked for this record '
+          'later. It is still saved on this device and will go up on its own.',
+      'unknown-action' => 'The owner\'s endpoint is an older version that does not '
+          'accept this record. It stays saved on this device.',
+      'bad signature' => 'This app and the owner\'s endpoint do not agree on how to '
+          'prove a request, so nothing was recorded up there.',
+      'empty body' || 'body too large' =>
+        'The owner\'s endpoint would not read this record. It stays saved on this '
+            'device.',
+      _ => 'The owner\'s endpoint did not record this ($err). It stays saved on '
+          'this device.',
+    });
+  }
+
+  static const _notJsonMessage =
+      'The owner\'s endpoint answered with something that is not JSON, so there is '
+      'no telling whether it saved anything. Most often that means the web app was '
+      'deployed with access set to anything other than Anyone.';
 }
 
 /// Reads the owner's list back. Only ever called from Master admin, and only

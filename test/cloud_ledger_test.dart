@@ -128,6 +128,46 @@ void main() {
     expect((await queued()).single.attempts, CloudLedger.maxAttempts);
   });
 
+  // The other half of the ceiling. `maxAttempts` is a guess that a rejection is
+  // permanent, and the commonest way that guess is wrong is a web app deployed to
+  // "Only myself": every send is refused until the owner changes one dropdown, and
+  // without this the records from before the fix would sit there for good.
+  test('given-up-on events can be put back, and then they go', () async {
+    await repo.upsertUser(phone: testPhone);
+    CloudLedger.sink = _SpySink(failEvery: 1);
+    for (var i = 0; i < CloudLedger.maxAttempts + 3; i++) {
+      await CloudLedger.flush();
+    }
+    expect((await CloudLedger.status()).stuck, 1);
+
+    final good = _SpySink();
+    CloudLedger.sink = good;
+    // Nothing is retried until it is asked for — a flush on its own must not
+    // quietly undo the ceiling.
+    await CloudLedger.flush();
+    expect(good.sent, isEmpty);
+    expect((await CloudLedger.status()).stuck, 1);
+
+    expect(await CloudLedger.retryStuck(), 1);
+    await CloudLedger.flush();
+
+    final s = await CloudLedger.status();
+    expect(s.sent, 1);
+    expect(s.stuck, 0);
+    expect(s.waiting, 0);
+    expect(good.sent.single.event, CloudEventKind.signup);
+  });
+
+  test('putting back nothing is not an error', () async {
+    await repo.upsertUser(phone: testPhone);
+    CloudLedger.sink = _SpySink();
+    await CloudLedger.flush();
+    // One row, already sent. There is nothing stuck, so nothing moves and the
+    // delivered row is emphatically not sent a second time.
+    expect(await CloudLedger.retryStuck(), 0);
+    expect((await CloudLedger.status()).sent, 1);
+  });
+
   group('the purchase trail the owner has to act on', () {
     test('a UTR submission queues the claim with the number to search the bank for', () async {
       final u = (await repo.upsertUser(phone: testPhone)).user!;

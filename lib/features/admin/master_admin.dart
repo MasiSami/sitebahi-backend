@@ -371,11 +371,45 @@ class _MasterAdminPageState extends State<MasterAdminPage> {
     final q = _queue;
     if (q == null) return const SizedBox.shrink();
     final th = Theme.of(context);
-    return Text(
-      'This device: ${q.sent} sent, ${q.waiting} waiting'
-      '${q.stuck > 0 ? ', ${q.stuck} given up on' : ''}'
-      '${EventUpload.state == UploadState.live ? '' : ' — no endpoint, so nothing is being sent'}.',
-      style: th.textTheme.labelSmall,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'This device: ${q.sent} sent, ${q.waiting} waiting'
+          '${q.stuck > 0 ? ', ${q.stuck} given up on' : ''}'
+          '${EventUpload.state == UploadState.live ? '' : ' — no endpoint, so nothing is being sent'}.',
+          style: th.textTheme.labelSmall,
+        ),
+        // Offered only when there is something to move, and offered at all because
+        // the commonest cause of a row giving up is a deploy setting the owner can
+        // fix in ten seconds — after which these are the records from before the
+        // fix, and there is otherwise nothing anywhere that will ever send them.
+        if (q.stuck > 0)
+          TextButton(
+            onPressed: _busy ? null : _retryStuck,
+            child: Text('Try the ${q.stuck} given up on again'),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _retryStuck() async {
+    final moved = await CloudLedger.retryStuck();
+    await CloudLedger.flush();
+    if (!mounted) return;
+    // Read the queue back rather than assuming: flush may have sent all of them,
+    // some of them, or none, and the count on screen has to be the real one.
+    await _load();
+    if (!mounted) return;
+    final q = _queue;
+    showSnack(
+      context,
+      moved == 0
+          ? 'Nothing was waiting to be tried again.'
+          : q != null && q.stuck == 0
+              ? 'Sent.'
+              : 'Tried $moved again. ${q?.stuck ?? moved} still will not go up — '
+                  'check that the web app is deployed with access set to Anyone.',
     );
   }
 }

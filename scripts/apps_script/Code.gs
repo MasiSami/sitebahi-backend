@@ -215,6 +215,11 @@ function doPost(e) {
 
   var event = JSON.parse(body);
 
+  // Asked before the lock is taken, so that a flood is turned away cheaply
+  // instead of queueing twenty processes that each hold the sheet in turn.
+  var slow = _eventThrottle(event.account);
+  if (slow) return _json(slow);
+
   // One writer at a time. Two devices posting in the same second would
   // otherwise both read the same last row and one of them would be lost.
   var lock = LockService.getScriptLock();
@@ -222,10 +227,10 @@ function doPost(e) {
   try {
     var sheet = _sheet();
 
-    // An event carries its own id and the app retries until it gets a 2xx, so
-    // the same row can arrive twice — a phone that sent successfully and lost
-    // the reply will send again. Dropping the duplicate here is what keeps the
-    // owner's totals honest.
+    // An event carries its own id and the app retries until it is told the row
+    // was written, so the same row can arrive twice — a phone that sent
+    // successfully and lost the reply will send again. Dropping the duplicate
+    // here is what keeps the owner's totals honest.
     if (event.id && _seen(sheet, event.id)) {
       return _json({ ok: true, duplicate: true });
     }
@@ -233,7 +238,100 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+  // Counted after the append and outside the lock. A duplicate returns above
+  // without ever reaching here, which is the point: a phone that lost a reply
+  // and resent must not spend a second slot for a row that already exists.
+  _eventCounted(event.account);
   return _json({ ok: true });
+}
+
+/**
+ * How many events one account may write in an hour, and how many this script will
+ * write in a day, before it starts answering "later".
+ *
+ * WHY THIS EXISTS AT ALL. The shared secret is compiled into the app, so anybody
+ * who unpacks an APK can sign a valid event. There is nothing to be gained by
+ * doing so: reading the owner's list needs OWNER_KEY, which is not in the app,
+ * and no event grants anything to anybody. What it can do is fill the owner's
+ * sheet with rows and spend this script's daily execution quota, which would take
+ * the Master admin screen off the air for a day. That is the only real attack
+ * here, and these two numbers are what bound it.
+ *
+ * The caps are set where no genuine install can reach them. A busy site writes a
+ * few dozen events a day, and the largest honest burst is one outbox drain, which
+ * the app itself caps well below 240.
+ */
+var EVENT_PER_ACCOUNT = 240;
+var EVENT_WINDOW_MIN = 60;
+var EVENT_PER_DAY = 3000;
+
+/**
+ * Whether this event may be written now. Null means yes; anything else is the
+ * object to answer with, and the app will keep the row in its outbox and try it
+ * again later rather than dropping it.
+ *
+ * Fails OPEN, and deliberately in the opposite direction from _resetMail. Script
+ * cache is best-effort storage that can be evicted at any moment. When it cannot
+ * be read the choice is between accepting an event that might be over a limit and
+ * refusing a record of a real payment: too many rows is something the owner can
+ * delete afterwards, and a sale that was never written down is gone. Reset mail
+ * fails closed for the mirror-image reason — there, the thing being spent is the
+ * owner's mail quota, and an unsent code is recoverable by asking them.
+ */
+function _eventThrottle(account) {
+  var cache = null;
+  try {
+    cache = CacheService.getScriptCache();
+  } catch (err) {
+    return null;
+  }
+  if (!cache) return null;
+  // Keyed by hash rather than by the account id. The cache is not a secret store,
+  // and there is no reason for which installs are busy to be legible in it.
+  if (Number(cache.get(_evKey(account)) || 0) >= EVENT_PER_ACCOUNT) {
+    return { ok: false, error: 'throttled', retryMinutes: EVENT_WINDOW_MIN };
+  }
+  if (Number(cache.get(_evDayKey()) || 0) >= EVENT_PER_DAY) {
+    // A whole day is longer than any client should sit still for, so this asks
+    // for an hour and lets the app come back and be told again.
+    return { ok: false, error: 'throttled', retryMinutes: EVENT_WINDOW_MIN };
+  }
+  return null;
+}
+
+function _evKey(account) {
+  return 'ev:' + _shortHash(String(account || 'anon'));
+}
+
+/**
+ * The daily counter's key carries the date, so yesterday's count can never be
+ * mistaken for today's however long the entry happens to survive.
+ */
+function _evDayKey() {
+  return 'evday:' + Utilities.formatDate(new Date(), 'Etc/GMT', 'yyyyMMdd');
+}
+
+/**
+ * Records one written event against both counters. Called only after the row is
+ * actually in the sheet.
+ *
+ * Both counters are re-put with a full TTL on every write rather than set once.
+ * That is not laziness: 21600 seconds is the longest life the cache will accept,
+ * so a counter set at midnight would expire mid-afternoon regardless, and the
+ * date in the key is what actually makes the daily bucket a day.
+ */
+function _eventCounted(account) {
+  var cache = null;
+  try {
+    cache = CacheService.getScriptCache();
+  } catch (err) {
+    return;
+  }
+  if (!cache) return;
+  var mine = _evKey(account);
+  cache.put(mine, String(Number(cache.get(mine) || 0) + 1), EVENT_WINDOW_MIN * 60);
+  var day = _evDayKey();
+  cache.put(day, String(Number(cache.get(day) || 0) + 1), 21600);
 }
 
 function _row(ev) {

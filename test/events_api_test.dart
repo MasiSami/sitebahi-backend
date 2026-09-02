@@ -221,4 +221,96 @@ void main() {
       expect(CloudLedger.sink, isA<HttpEventSink>());
     });
   });
+
+  // The half that decides whether a queued row may be forgotten.
+  //
+  // Worth its own group because the failure it guards against is silent and total:
+  // an Apps Script web app cannot set a status code, so a refusal and a sign-in
+  // page both arrive as HTML at status 200. Read as success, every event a device
+  // would ever record is marked synced and dropped, and the owner's screen is
+  // simply empty with no error on it anywhere.
+  group('HttpEventSink.checkReply', () {
+    String outcome(String text) {
+      try {
+        HttpEventSink.checkReply(text);
+        return 'saved';
+      } on EventsApiError catch (e) {
+        return e.message;
+      }
+    }
+
+    test('ok:true is a write', () {
+      expect(outcome('{"ok":true}'), 'saved');
+    });
+
+    test('a duplicate is a write, because the row is already up there', () {
+      // The app resends anything it did not hear back about, so this is the
+      // ordinary answer to a phone that lost a reply. Treating it as a failure
+      // would keep a row that exists in the outbox until the attempt ceiling.
+      expect(outcome('{"ok":true,"duplicate":true}'), 'saved');
+    });
+
+    test('fields this build has never heard of do not spoil a write', () {
+      expect(outcome('{"ok":true,"row":41,"quota":{"left":183}}'), 'saved');
+    });
+
+    test('the sign-in page of a web app deployed to Only myself is not a write', () {
+      // The exact shape of the disaster: status 200, no JSON, nothing recorded.
+      final msg = outcome('<!DOCTYPE html><html><head><title>Sign in'
+          '</title></head><body>Google Accounts</body></html>');
+      expect(msg, isNot('saved'));
+      expect(msg, contains('Anyone'), reason: 'the fix is a deploy setting, so name it');
+    });
+
+    test('an empty reply is not a write', () {
+      expect(outcome(''), isNot('saved'));
+    });
+
+    test('a JSON list is not a write', () {
+      // parseEvents accepts a bare list on the way in; that does not make one a
+      // valid answer to a POST.
+      expect(outcome('[true]'), isNot('saved'));
+    });
+
+    test('the string "true" is not true', () {
+      // Apps Script sends this whenever a value has been through a sheet cell.
+      // Accepting it would mean accepting whatever else a captive portal decides
+      // to put in that field.
+      expect(outcome('{"ok":"true"}'), isNot('saved'));
+      expect(outcome('{"ok":1}'), isNot('saved'));
+    });
+
+    test('a silent refusal is not a write', () {
+      expect(outcome('{}'), isNot('saved'));
+      expect(outcome('{"error":"bad signature"}'), isNot('saved'));
+    });
+
+    test('throttled says later, and says the record is safe meanwhile', () {
+      final msg = outcome('{"ok":false,"error":"throttled","retryMinutes":60}');
+      expect(msg, isNot('saved'));
+      // The whole point of throwing rather than returning: the row stays queued.
+      // If this sentence ever stops promising that, a foreman reading it will
+      // assume a sale was lost and enter it again.
+      expect(msg.toLowerCase(), contains('this device'));
+    });
+
+    test('every refusal is a sentence, and none of them blames the user', () {
+      const replies = [
+        '{}',
+        '{"ok":false,"error":"throttled"}',
+        '{"ok":false,"error":"unknown-action"}',
+        '{"ok":false,"error":"bad signature"}',
+        '{"ok":false,"error":"empty body"}',
+        '{"ok":false,"error":"body too large"}',
+        '{"ok":false,"error":"something new in a later script"}',
+        'not json at all',
+      ];
+      for (final r in replies) {
+        final msg = outcome(r);
+        expect(msg, isNot('saved'), reason: r);
+        expect(msg.length, greaterThan(30), reason: r);
+        expect(msg.endsWith('.'), isTrue, reason: r);
+      }
+    });
+  });
 }

@@ -283,6 +283,31 @@ class CloudLedger {
     );
   }
 
+  /// Puts the given-up-on rows back in the queue and returns how many moved.
+  ///
+  /// The reason [maxAttempts] exists is that a permanently rejected event must not
+  /// spin forever. The reason this exists is that "permanently" is a guess, and
+  /// most of the ways it is wrong are one setting away from being right: a web app
+  /// deployed to "Only myself" answers a sign-in page to everything, and an owner
+  /// who fixes that would otherwise find the events from before the fix parked for
+  /// good, having done nothing wrong themselves.
+  ///
+  /// Nothing calls this on a timer. It is the button under the "given up on" count
+  /// in Master admin and nowhere else, because a retry that happened by itself
+  /// would hide the very number it is meant to explain.
+  static Future<int> retryStuck() async {
+    final d = _db;
+    if (d == null) return 0;
+    // `error` is deliberately kept. If this run fails the same way, the reason
+    // sitting there from last time is the more useful one to have on screen.
+    return d.update(
+      'outbox',
+      {'attempts': 0},
+      where: 'entity = ? AND synced_at IS NULL AND attempts >= ?',
+      whereArgs: [entity, maxAttempts],
+    );
+  }
+
   /// Waiting, given up, and already delivered. Surfaced in Settings so the
   /// state of the queue is a thing you can look at rather than guess at.
   static Future<({int waiting, int stuck, int sent})> status() async {
