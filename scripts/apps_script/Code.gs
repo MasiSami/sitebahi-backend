@@ -198,6 +198,7 @@ function doPost(e) {
   // Routed on a query parameter and not on the body, because the body is the
   // thing being signed and must not have to be parsed before it is trusted.
   if (action === 'paylink') return _payLink(e);
+  if (action === 'resetmail') return _resetMail(e);
   if (action !== 'event') return _json({ ok: false, error: 'unknown-action' });
 
   var body = (e && e.postData && e.postData.contents) || '';
@@ -1651,6 +1652,155 @@ function _sheet() {
  * being interchangeable with an activation code or a coupon tag, which share the
  * same secret.
  */
+/**
+ * Emails a password-reset code to the address that asked for one.
+ *
+ * WHY THIS IS HERE AND NOT IN THE APP. "We will email you a code" is a sentence
+ * about a server. The app has no server and is not getting one — but the owner
+ * already deployed this script for the sales events, and Apps Script can send
+ * mail from the owner's own Google account for nothing. So this is the whole
+ * backend that sentence needs: about forty lines and no new bill.
+ *
+ * The code is NOT generated here. The app makes it, stores only its hash, and
+ * sends it here to be delivered. That split is what keeps this endpoint dumb: it
+ * cannot mint a code, cannot reset anything, and cannot tell whether the address
+ * has an account. It puts a six-digit number in a fixed sentence and posts it.
+ *
+ * WHAT STOPS THIS BEING AN OPEN MAIL RELAY. All four of these matter, because a
+ * script that sends mail to any address with any text in it is a spam cannon
+ * signed with the owner's own domain reputation:
+ *
+ *   1. The body is signed with SHARED_SECRET under its own `resetmail-v1|`
+ *      prefix, so a signature over an event or a payment cannot be replayed here.
+ *   2. Exactly two things from the request reach the message — one address and
+ *      six digits — and both are checked against a pattern first. The subject and
+ *      the wording are constants in this file. There is no field an attacker can
+ *      put a sentence in.
+ *   3. The address pattern refuses whitespace, commas, semicolons and angle
+ *      brackets, which is what stops a second recipient or a forged header being
+ *      smuggled in after the first address.
+ *   4. Two rate limits, below.
+ *
+ * WHY TWO LIMITS. The per-address one protects the person: three codes in half an
+ * hour is more than anybody needs, and each new code invalidates the last, so an
+ * attacker tapping the button in a loop could otherwise make sure the real owner's
+ * code is always the one that was just thrown away. The daily one protects the
+ * owner: a consumer Gmail sends about 100 mails a day and that quota is shared
+ * with everything else they use it for, so this is capped well under it and the
+ * remaining quota is checked before sending rather than after failing.
+ */
+function _resetMail(e) {
+  try {
+    var body = (e && e.postData && e.postData.contents) || '';
+    if (!body) return _json({ ok: false, error: 'empty body' });
+    // Far smaller than the event cap: this body is an address and six digits.
+    if (body.length > 1024) return _json({ ok: false, error: 'body too large' });
+    var sig = (e && e.parameter && e.parameter.sig) || '';
+    if (!_resetSignatureOk(body, sig)) return _json({ ok: false, error: 'bad signature' });
+
+    var req = JSON.parse(body);
+    var to = String(req.email || '').trim().toLowerCase();
+    var code = String(req.code || '').trim();
+    // Deliberately stricter than the RFC. An address this refuses is one a site
+    // foreman did not type, and every character class left out of it is one that
+    // means something to a mail header.
+    if (!/^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,24}$/.test(to)) {
+      return _json({ ok: false, error: 'bad-email' });
+    }
+    if (!/^\d{6}$/.test(code)) return _json({ ok: false, error: 'bad-code' });
+
+    var cache = CacheService.getScriptCache();
+    // The address is keyed by its hash, not by itself. Script cache is not a
+    // secret store, and there is no reason for "who asked for a reset" to be
+    // legible in it.
+    var who = 'rst:' + _shortHash(to);
+    var mine = Number(cache.get(who) || 0);
+    if (mine >= RESET_MAIL_PER_ADDRESS) {
+      return _json({ ok: false, error: 'too-many', retryMinutes: RESET_MAIL_WINDOW_MIN });
+    }
+
+    var today = 'rstday:' + Utilities.formatDate(new Date(), 'Etc/GMT', 'yyyyMMdd');
+    var all = Number(cache.get(today) || 0);
+    if (all >= RESET_MAIL_PER_DAY) return _json({ ok: false, error: 'daily-cap' });
+    // Asked, not assumed: the owner's quota is shared with every other thing they
+    // use that Google account for, so it can be gone before this cap is reached.
+    // Refusing with a reason beats MailApp throwing halfway through.
+    if (MailApp.getRemainingDailyQuota() < 2) return _json({ ok: false, error: 'quota' });
+
+    MailApp.sendEmail({
+      to: to,
+      subject: RESET_MAIL_SUBJECT,
+      body: _resetMailText(code),
+      // The display name only. `noReply` is deliberately not set: Google supports
+      // it for Workspace accounts and not for a consumer Gmail, and the owner's is
+      // a consumer Gmail. So the recipient sees "SITEBAHI <the owner's address>",
+      // and a locked-out foreman who hits reply reaches a person, which for a
+      // business this size is the better failure anyway.
+      name: 'SITEBAHI',
+    });
+
+    // Counted after the send, so a refused mail does not spend somebody's three
+    // attempts. Cache TTL is the window: it expires on its own and there is
+    // nothing to clean up.
+    cache.put(who, String(mine + 1), RESET_MAIL_WINDOW_MIN * 60);
+    // 21600 s is the longest TTL the cache accepts, so the daily counter is
+    // renewed at each write rather than set once. The date is in the key, so the
+    // count still cannot carry over into tomorrow.
+    cache.put(today, String(all + 1), 21600);
+    return _json({ ok: true });
+  } catch (err) {
+    // Never the raw exception: MailApp puts the recipient address in some of its
+    // messages, and this reply goes back over the wire to whoever asked.
+    return _json({ ok: false, error: 'send-failed' });
+  }
+}
+
+var RESET_MAIL_PER_ADDRESS = 3;
+var RESET_MAIL_WINDOW_MIN = 30;
+/** Well under a consumer Gmail's ~100/day, which is shared with the owner's own use. */
+var RESET_MAIL_PER_DAY = 40;
+var RESET_MAIL_SUBJECT = 'Your password reset code';
+
+/**
+ * The message. A constant with one hole in it, and the hole takes six digits that
+ * have already been checked against /^\d{6}$/.
+ *
+ * Plain text on purpose. An HTML mail from a brand-new sender, containing a
+ * number and nothing else, is what every phishing filter is trained on.
+ */
+function _resetMailText(code) {
+  return 'Somebody asked to reset the SITEBAHI password for this '
+    + 'email address.\n\n'
+    + 'Your code is: ' + code + '\n\n'
+    + 'Type it into the app to choose a new password. It stops working in 30 '
+    + 'minutes, and asking for another code cancels this one.\n\n'
+    + 'If this was not you, nothing has happened yet and you can ignore this '
+    + 'message. Your password has not changed.\n';
+}
+
+/** Its own prefix, so no other signature this secret makes can send mail. */
+function _resetSignatureOk(body, sig) {
+  var secret = _prop('SHARED_SECRET') || '';
+  // Unlike an event, this is NOT waved through on a script with no secret. An
+  // unsigned event costs the owner a junk row they can delete; an unsigned mail
+  // endpoint costs them their sending reputation and their daily quota.
+  if (!secret) return false;
+  if (!sig) return false;
+  var bytes = Utilities.computeHmacSha256Signature('resetmail-v1|' + body, secret);
+  var hex = bytes.map(function (b) {
+    return ('0' + (b & 0xff).toString(16)).slice(-2);
+  }).join('');
+  return _equal(hex, String(sig).toLowerCase());
+}
+
+/** Eight hex characters of SHA-256 — enough to key a cache, not enough to reverse. */
+function _shortHash(s) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s));
+  var hex = '';
+  for (var i = 0; i < 4; i++) hex += ('0' + (bytes[i] & 0xff).toString(16)).slice(-2);
+  return hex;
+}
+
 function _signatureOk(body, sig) {
   var secret = _prop('SHARED_SECRET') || '';
   if (!secret) return true; // not configured yet — see the note at the top
