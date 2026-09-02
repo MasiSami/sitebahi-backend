@@ -229,9 +229,70 @@ void main() {
     });
   });
 
+  group('parseReady — what the checkout screen draws from', () {
+    // Getting this wrong is visible to a paying customer in both directions, so
+    // both directions are pinned. A false positive shows a card button that dies
+    // with `no-gateway` after the payer has committed to it; a false negative
+    // hides a gateway the owner has already paid to set up and sends them back to
+    // typing a 12-digit UTR by hand.
+    test('a gateway that is ready opens the automatic route', () {
+      expect(PayGateway.parseReady('{"ok":true,"gateway":true,"provider":"phonepe","signing":true}'),
+          isTrue);
+    });
+
+    test('no gateway configured means the UPI route', () {
+      expect(PayGateway.parseReady('{"ok":true,"gateway":false,"provider":null,"signing":true}'),
+          isFalse);
+    });
+
+    // The case that costs real money. The script reports `gateway:false` when it
+    // has gateway keys but no SHARED_SECRET, because that combination takes the
+    // payment and cannot prove it — parseStatus would rightly refuse the unsigned
+    // answer, and Pro would not switch on. The app trusts that judgement.
+    test('a gateway that cannot sign its answer is not ready', () {
+      expect(
+          PayGateway.parseReady(
+              '{"ok":true,"gateway":false,"provider":"phonepe","signing":false}'),
+          isFalse);
+    });
+
+    test('a reply that never mentions a gateway is not a yes', () {
+      expect(PayGateway.parseReady('{"ok":true}'), isFalse);
+    });
+
+    // An older deployment answers Google's HTML error page for an action it has
+    // never heard of, and a captive wi-fi portal answers its own login page.
+    test('an HTML page is not a yes', () {
+      expect(PayGateway.parseReady('<html><body>Sign in</body></html>'), isFalse);
+      expect(PayGateway.parseReady(''), isFalse);
+    });
+
+    test('unknown-action is not a yes', () {
+      expect(PayGateway.parseReady('{"ok":false,"error":"unknown-action"}'), isFalse);
+    });
+
+    // Apps Script stringifies about half of what it sends, and "true" the string
+    // is not a boolean. Reading it as one would let a reply that means nothing of
+    // the sort open the gateway route, so the check is deliberately strict.
+    test('the string "true" is not the boolean true', () {
+      expect(PayGateway.parseReady('{"gateway":"true"}'), isFalse);
+      expect(PayGateway.parseReady('{"gateway":1}'), isFalse);
+    });
+
+    test('a JSON list is not a reply', () {
+      expect(PayGateway.parseReady('[true]'), isFalse);
+    });
+  });
+
   group('isConfigured', () {
-    setUp(() => EventUpload.url = '');
-    tearDown(() => EventUpload.url = '');
+    setUp(() {
+      EventUpload.url = '';
+      PayGateway.forgetReadyCache();
+    });
+    tearDown(() {
+      EventUpload.url = '';
+      PayGateway.forgetReadyCache();
+    });
 
     test('no endpoint means no automatic activation', () {
       expect(PayGateway.isConfigured, isFalse);
@@ -251,6 +312,18 @@ void main() {
       final st = await PayGateway.status('pay_1');
       expect(st.state, PayLinkState.unsupported);
       expect(st.message, PayGateway.notConfiguredMessage);
+    });
+
+    // A build with no endpoint must not spend a payer's first seconds on a
+    // request that cannot succeed — and, more importantly, must not cache that
+    // false. `ready` returns before the cache on this path, so an owner who
+    // configures the app later is not locked out of the gateway for the life of
+    // the process.
+    test('with no endpoint, ready answers false without asking', () async {
+      expect(await PayGateway.ready(), isFalse);
+      EventUpload.url = 'https://script.google.com/macros/s/AK/exec';
+      expect(PayGateway.isConfigured, isTrue,
+          reason: 'the early false must not have been remembered as the answer');
     });
   });
 }

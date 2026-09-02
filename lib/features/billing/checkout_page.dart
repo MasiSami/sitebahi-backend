@@ -90,6 +90,20 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
   String? _error;
   bool _busy = false;
 
+  /// Whether the owner's endpoint can actually open a payment page, as answered
+  /// by the endpoint itself in [_init].
+  ///
+  /// Not derived from the build's configuration, because those two are not the
+  /// same thing and the difference is a screen a paying customer sees. The owner
+  /// adds gateway keys to their script whenever they like, with no rebuild, so a
+  /// build carrying an endpoint URL may or may not have a gateway behind it
+  /// today. Assuming it does shows a card button that dies with `no-gateway`;
+  /// assuming it does not hides a gateway that works. So it is asked.
+  ///
+  /// Starts false so the first frame — drawn before the answer arrives — offers
+  /// the UPI route, which is always real. See [PayGateway.ready].
+  bool _autoReady = false;
+
   /// The gateway page that was opened, once it has been. Its presence is what
   /// says "this purchase is being watched" — it survives the payer switching
   /// away, which a bool named `_waiting` would not have made obvious.
@@ -147,11 +161,21 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
     final setup = PaySetup.publisher();
     if (!mounted) return;
     setState(() => _setup = setup);
+    // Asked once per screen, and awaited before the row is made so the screen
+    // settles into its final shape in one step instead of sprouting a card
+    // button a second after the payer has started reading. `isConfigured` gates
+    // it first so a build with no endpoint spends no time on a request that
+    // cannot succeed.
+    if (Payments(setup).auto.isConfigured) {
+      final ready = await Payments(setup).auto.ready();
+      if (!mounted) return;
+      setState(() => _autoReady = ready);
+    }
     // The payable figure is read off the row, so the row has to exist before the
     // amount can be shown. Creating it here rather than behind a button is safe:
     // the id is derived from account + months + coupon, so coming back to this
     // screen re-uses the same row instead of stacking up abandoned ones.
-    if (setup.hasVpa || Payments(setup).auto.isConfigured) {
+    if (setup.hasVpa || _autoReady) {
       final p = await _ensurePayment();
       // A payment that was left on a gateway page — battery died, tab closed —
       // is asked about the moment the screen opens again. Without this the buyer
@@ -473,7 +497,11 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     final setup = _setup;
     final th = Theme.of(context);
-    final autoOn = setup != null && Payments(setup).auto.isConfigured;
+    // The probed answer, not the compiled-in one. `_init` asks the endpoint
+    // whether it can open a payment page at all; until it answers this is false
+    // and the UPI route is what the payer sees, because the UPI route is the one
+    // that is true of every build.
+    final autoOn = setup != null && _autoReady;
 
     return Scaffold(
       appBar: AppBar(

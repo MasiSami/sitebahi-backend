@@ -297,6 +297,16 @@ function doGet(e) {
     // here is the payer's, arriving from the gateway. It is an HTML full stop, not
     // an API, and it is told nothing it did not already know.
     if (action === 'done') return _donePage(e);
+    // Before the key check too, and the reasoning is worth writing down because
+    // "unauthenticated" always deserves one. A buyer's phone needs to know one
+    // thing before it draws the checkout screen: is there a gateway behind this
+    // endpoint at all? Without an answer the screen has to guess, and either
+    // guess is wrong in a way the payer sees — offer a card button that errors
+    // out, or hide a working gateway and make them type a UTR by hand. The
+    // answer is a single boolean about the owner's own configuration. It names
+    // no credential, no id, no secret and no amount, and it cannot be used to
+    // move money or to learn anything about any buyer. So it is public.
+    if (action === 'payready') return _payReady();
     if (action !== 'events' && action !== 'paycheck' && action !== 'propcheck') {
       return _json({ ok: false, error: 'unknown-action' });
     }
@@ -1478,6 +1488,32 @@ function _donePage(e) {
  * knowing about — `_prop` repairs it, but the sheet's owner may want to fix the
  * source of it too.
  */
+/**
+ * Whether this endpoint can take a card, a net-banking or an any-UPI-app payment.
+ *
+ * Asked by the checkout screen before it decides what to draw, with no owner key,
+ * and answered with booleans only — see the note at the call site in doGet for why
+ * that is safe. `gateway` is the one that decides the screen: true and the payer
+ * gets a payment page, false and they get the hand-typed UPI route, which is what
+ * every build did before a gateway existed.
+ *
+ * `signing` is reported separately and it matters as much. With a gateway but no
+ * SHARED_SECRET the payer's money moves and Pro does not switch on, because this
+ * script cannot sign "that was paid" and the app refuses an unsigned answer. So
+ * `gateway` is only true when both are in place: a checkout that takes money and
+ * grants nothing is worse than one that asks for a UTR.
+ */
+function _payReady() {
+  var keys = _gwKeys();
+  var signing = !!_prop('SHARED_SECRET');
+  return _json({
+    ok: true,
+    gateway: !!keys && signing,
+    provider: keys ? keys.provider : null,
+    signing: signing,
+  });
+}
+
 function _propCheck() {
   var raw = PROPS.getProperties() || {};
   var seen = [];

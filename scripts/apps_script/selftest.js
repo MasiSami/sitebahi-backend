@@ -665,5 +665,53 @@ check('the dedup look-back is bounded, so a big sheet still accepts a sign-up',
   only(restore);
 }
 
+// payready is what the checkout screen asks before it decides whether to offer a
+// payment page or the hand-typed UPI route. Getting it wrong is visible to a
+// paying customer either way, so both directions are pinned down here — and so is
+// the case that costs real money: a gateway configured with no SHARED_SECRET,
+// where the payment succeeds and Pro cannot be switched on because this script
+// cannot sign the answer.
+{
+  const restore = Object.assign({}, props);
+  const only = (obj) => {
+    Object.keys(props).forEach((k) => delete props[k]);
+    Object.assign(props, obj);
+    sandbox._PROP_CACHE = null;
+  };
+
+  only({ OWNER_KEY: 'k', SHARED_SECRET: 's' });
+  const none = JSON.parse(sandbox._payReady());
+  check('payready says no gateway when no credentials are set', none.gateway, false);
+  check('and names no provider, so the screen cannot claim one', none.provider, null);
+  check('but still reports signing separately', none.signing, true);
+
+  only({
+    OWNER_KEY: 'k',
+    SHARED_SECRET: 's',
+    PHONEPE_CLIENT_ID: 'SU2506',
+    PHONEPE_CLIENT_SECRET: 'shh',
+  });
+  const ready = JSON.parse(sandbox._payReady());
+  check('payready says yes once PhonePe credentials and a secret are both there',
+    ready.gateway, true);
+  check('and names the provider it would use', ready.provider, 'phonepe');
+
+  only({ OWNER_KEY: 'k', PHONEPE_CLIENT_ID: 'SU2506', PHONEPE_CLIENT_SECRET: 'shh' });
+  const unsigned = JSON.parse(sandbox._payReady());
+  check('a gateway with no SHARED_SECRET is NOT ready, because Pro could not be granted',
+    unsigned.gateway, false);
+  check('and the missing piece is reported, not hidden', unsigned.signing, false);
+
+  only({ OWNER_KEY: 'k', SHARED_SECRET: 's', RAZORPAY_KEY_ID: 'rzp', RAZORPAY_KEY_SECRET: 'x' });
+  check('an existing Razorpay account is still recognised',
+    JSON.parse(sandbox._payReady()).provider, 'razorpay');
+
+  check('payready never mentions a credential, whatever is configured',
+    sandbox._payReady().indexOf('shh') === -1
+      && sandbox._payReady().indexOf('SU2506') === -1, true);
+
+  only(restore);
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

@@ -48,6 +48,7 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:meta/meta.dart';
 
 import '../core/config.dart';
 import 'events_api.dart';
@@ -142,6 +143,82 @@ class PayGateway {
     final u = Uri.tryParse(url);
     return u != null && u.isScheme('https') && u.host.isNotEmpty;
   }
+
+  /// Cleared by tests, and by nothing else. See [ready].
+  static bool? _readyCache;
+
+  @visibleForTesting
+  static void forgetReadyCache() => _readyCache = null;
+
+  /// Whether the endpoint has a gateway behind it *right now*.
+  ///
+  /// [isConfigured] answers a different and weaker question — "was this build
+  /// given a URL" — and the gap between the two is a screen the payer sees. The
+  /// endpoint is one Apps Script the owner may add gateway keys to at any time,
+  /// with no rebuild, so a build that has a URL may or may not be able to open a
+  /// payment page. Deciding from the URL alone goes wrong in both directions:
+  /// offer a card button that dies with `no-gateway`, or hide a gateway the owner
+  /// has already paid to set up.
+  ///
+  /// The endpoint also refuses to call itself ready when it has a gateway but no
+  /// shared secret, because that combination takes the money and cannot grant
+  /// Pro — it could not sign the answer, and [parseStatus] would rightly refuse
+  /// an unsigned one.
+  ///
+  /// A network failure answers `false`. That is not a guess: this request is the
+  /// cheapest of the three the gateway route needs, so if it cannot be made, the
+  /// payment page could not be fetched either, and the hand-typed UPI route is
+  /// the one that still works offline.
+  ///
+  /// Cached for the process, deliberately. It is read every time the checkout
+  /// screen opens, and the owner's configuration does not change between two
+  /// screens of one session.
+  static Future<bool> ready() async {
+    if (!isConfigured) return false;
+    final cached = _readyCache;
+    if (cached != null) return cached;
+    bool answer = false;
+    try {
+      final base = Uri.parse(url);
+      final uri = base.replace(queryParameters: {
+        ...base.queryParameters,
+        'action': 'payready',
+      });
+      answer = parseReady(await httpGetText(uri, timeout: _probeTimeout));
+    } on EventsApiError {
+      answer = false;
+    }
+    _readyCache = answer;
+    return answer;
+  }
+
+  /// Reads a `payready` reply. Anything that is not a clear yes is a no.
+  ///
+  /// Split out for the same reason [parseStatus] is: this is the half worth
+  /// testing without a socket, and the probe cannot be tested with one — the
+  /// endpoint must be `https`, and a local test server cannot present a
+  /// certificate this app's HttpClient would accept.
+  ///
+  /// Defaulting to false is what makes the whole probe safe to add. An older
+  /// deployment that predates `payready` answers with Google's own HTML error
+  /// page; a captive wi-fi portal answers with a login page; a script mid-deploy
+  /// answers with neither. All three mean "do not draw a card button", and all
+  /// three land here. The only reply that opens the gateway route is the one that
+  /// says so in the field this app asked about.
+  @visibleForTesting
+  static bool parseReady(String text) {
+    try {
+      final decoded = jsonDecode(text);
+      return decoded is Map && decoded['gateway'] == true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// Shorter than [_timeout]: this one runs while the payer waits for the
+  /// checkout screen to draw, and a slow answer must not hold the screen. Failing
+  /// it only costs the gateway button, which the UPI route replaces.
+  static const _probeTimeout = Duration(seconds: 8);
 
   static const _timeout = Duration(seconds: 25);
 

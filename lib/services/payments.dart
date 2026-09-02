@@ -316,7 +316,19 @@ class AutoPayGateway {
   /// owner has actually connected a gateway to it is only knowable by asking,
   /// which is why a refusal comes back as [PayLinkState.unsupported] rather than
   /// being predicted here.
+  ///
+  /// Cheap and synchronous, so it is the right guard for "may this route be
+  /// attempted at all". It is the wrong thing to draw a screen from — use
+  /// [ready] for that, which actually asks.
   bool get isConfigured => PayGateway.isConfigured;
+
+  /// Whether the endpoint can open a payment page right now, asked over the wire.
+  ///
+  /// The checkout screen decides what to draw from this rather than from
+  /// [isConfigured], because the two differ in exactly the case that reaches a
+  /// customer: a build with a URL whose script has no gateway keys yet. See
+  /// [PayGateway.ready].
+  Future<bool> ready() => PayGateway.ready();
 
   /// Creates the page for [payment] and hands it to the system browser.
   ///
