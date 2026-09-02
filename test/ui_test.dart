@@ -12,9 +12,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sitebahi/core/brand.dart';
 import 'package:sitebahi/features/auth/auth_page.dart';
+import 'package:sitebahi/services/password_reset.dart';
 import 'package:sitebahi/ui/widgets.dart';
 
 import 'helpers.dart';
+
+/// Present but never called. Its only job is to make [PasswordReset.canMail]
+/// answer true, which is the one thing the screen reads to decide whether it may
+/// promise an email.
+class _NullMailer implements ResetMailer {
+  @override
+  Future<void> send({required String email, required String code, required String appName}) async {}
+}
 
 void main() {
   useInMemoryDb();
@@ -142,6 +151,50 @@ void main() {
 
       // Caught here rather than by the person discovering it at the next login.
       expect(find.textContaining('do not match'), findsOneWidget);
+    });
+  });
+
+  // The screen a person reaches when they cannot get in at all, so every word on
+  // it has to be true. It can promise an email only when this build can actually
+  // send one, and the button has to say which of the two is about to happen —
+  // "Continue" hides it, and "Email me a code" on a build with no endpoint is a
+  // lie that ends in somebody watching an empty inbox.
+  //
+  // Only the first step is reachable here. Tapping the button runs a database
+  // query, and sqflite's FFI futures never complete inside the fake-async harness
+  // a widget test uses — see the note in test/helpers.dart. The second step's
+  // wording is pinned in test/auth_password_test.dart instead, where the repo
+  // answers for real.
+  group('forgot password', () {
+    tearDown(() => ResetMailer.mailer = null);
+
+    testWidgets('with a mailer, the button says an email is coming', (tester) async {
+      ResetMailer.mailer = _NullMailer();
+      await pumpAt(tester, const ForgotPasswordPage(), size: phoneSize);
+
+      expect(find.widgetWithText(FilledButton, 'Email me a code'), findsOneWidget);
+      expect(find.textContaining('six-digit code'), findsOneWidget);
+    });
+
+    testWidgets('with no mailer, it promises no email', (tester) async {
+      expect(ResetMailer.mailer, isNull);
+      await pumpAt(tester, const ForgotPasswordPage(), size: phoneSize);
+
+      expect(find.widgetWithText(FilledButton, 'Continue'), findsOneWidget);
+      expect(find.textContaining('six-digit code'), findsNothing);
+    });
+
+    testWidgets('the address is carried over so nobody types it twice', (tester) async {
+      await pumpAt(tester, const ForgotPasswordPage(email: 'ramesh@example.com'),
+          size: phoneSize);
+
+      expect(find.text('ramesh@example.com'), findsOneWidget);
+    });
+
+    testWidgets('lays out on a phone with no overflow', (tester) async {
+      ResetMailer.mailer = _NullMailer();
+      await pumpAt(tester, const ForgotPasswordPage(), size: phoneSize);
+      expect(tester.takeException(), isNull);
     });
   });
 

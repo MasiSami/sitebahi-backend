@@ -17,6 +17,7 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sitebahi/core/db.dart';
 import 'package:sitebahi/data/account_repo.dart';
+import 'package:sitebahi/services/events_api.dart';
 import 'package:sitebahi/services/password_reset.dart';
 
 import 'helpers.dart';
@@ -25,10 +26,19 @@ import 'helpers.dart';
 /// would read out of their inbox.
 class _SpyMailer implements ResetMailer {
   final List<({String email, String code})> sent = [];
+
+  /// Fails with something that is NOT a written sentence, standing in for a
+  /// socket error or a bug in a mailer somebody adds later.
   bool refuse = false;
+
+  /// Fails with a message meant to be read, as `EndpointResetMailer` does. Only
+  /// this kind reaches [ResetStart.message].
+  EventsApiError? refuseWith;
 
   @override
   Future<void> send({required String email, required String code, required String appName}) async {
+    final written = refuseWith;
+    if (written != null) throw written;
     if (refuse) throw StateError('no network');
     sent.add((email: email, code: code));
   }
@@ -295,6 +305,40 @@ void main() {
       // "Check your email" when no mail went out is half an hour of somebody
       // refreshing an inbox, and then a phone call.
       expect((await repo.beginPasswordReset(email)).route, ResetRoute.mailFailed);
+    });
+
+    // The reason has to survive the catch, because the two common refusals ask for
+    // opposite things: "three codes already went to that address" means wait, and
+    // "today's email allowance is spent" means go and ask the owner now. A screen
+    // with only the route to go on cannot tell somebody which they are looking at.
+    test('the mailer\'s own reason reaches the screen', () async {
+      final mailer = _SpyMailer()
+        ..refuseWith = const EventsApiError('The owner\'s email allowance for today '
+            'is used up. Ask the owner for a code.');
+      ResetMailer.mailer = mailer;
+      await makeAccount();
+      final start = await repo.beginPasswordReset(email);
+      expect(start.route, ResetRoute.mailFailed);
+      expect(start.message, contains('allowance for today'));
+    });
+
+    // A mailer written later must not be able to make a forgotten password
+    // unrecoverable by throwing something that is not prose. `Bad state: no
+    // network` on a reset screen is worse than the screen's own wording.
+    test('an unreadable failure leaves the wording to the screen', () async {
+      ResetMailer.mailer = _SpyMailer()..refuse = true;
+      await makeAccount();
+      final start = await repo.beginPasswordReset(email);
+      expect(start.route, ResetRoute.mailFailed);
+      expect(start.message, isNull);
+    });
+
+    test('a successful send carries no failure message', () async {
+      ResetMailer.mailer = _SpyMailer();
+      await makeAccount();
+      final start = await repo.beginPasswordReset(email);
+      expect(start.route, ResetRoute.mailed);
+      expect(start.message, isNull);
     });
 
     test('an address with no account is told so rather than left waiting', () async {

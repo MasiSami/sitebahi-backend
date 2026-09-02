@@ -40,6 +40,7 @@ import '../../core/brand.dart';
 import '../../core/config.dart';
 import '../../core/theme.dart';
 import '../../data/account_repo.dart';
+import '../../services/password_reset.dart';
 import '../../ui/widgets.dart';
 
 // ---------------------------------------------------------------------------
@@ -704,20 +705,27 @@ class _ErrorLine extends StatelessWidget {
 /// Two steps: the address, then the code and the new password.
 ///
 /// WHY THIS SCREEN TELLS THE TRUTH ABOUT WHERE THE CODE COMES FROM
-/// SITEBAHI has no account server. An app with no backend cannot send email, and
-/// a screen that says "check your inbox" when nothing was sent leaves somebody
-/// refreshing mail for half an hour and then ringing to complain. So the screen
-/// reads the answer from [AccountRepo.beginPasswordReset] and says which of the
-/// two routes is actually open:
+/// SITEBAHI has no account server, and for most of its life it could not send
+/// mail at all — a screen that says "check your inbox" when nothing was sent
+/// leaves somebody refreshing mail for half an hour and then ringing to complain.
+/// So the screen never claims a route. It reads the answer from
+/// [AccountRepo.beginPasswordReset] and says which one actually opened:
 ///
-///   * [ResetRoute.mailed] — a six-digit code is in the inbox.
-///   * [ResetRoute.askOwner] — no mailer on this build, so the eight-character
-///     code comes from SITEBAHI support, who mint it against this one address.
-///   * [ResetRoute.mailFailed] — there is a mailer and it refused; worth saying,
-///     because "try again in a minute" is true here and false above.
+///   * [ResetRoute.mailed] — six digits are in the inbox. The ordinary path now
+///     that the owner's endpoint can send mail: address, tap, read, done, with
+///     nobody else involved.
+///   * [ResetRoute.askOwner] — this build has no endpoint compiled in, so the
+///     eight-character code comes from SITEBAHI support, who mint it against this
+///     one address. It needs no network on the phone, which is why it stays.
+///   * [ResetRoute.mailFailed] — there is a mailer and it refused. Its own
+///     sentence is shown, because the reasons ask for opposite things: "three
+///     codes already went to that address" means wait, and "today's email
+///     allowance is spent" means go and ask now.
 ///
 /// Either code is accepted in the same box. Both are bound to the address, so
-/// neither works on anybody else's account.
+/// neither works on anybody else's account, and a person who was emailed a code
+/// that never arrived can ring the owner and type theirs in without going back a
+/// step.
 class ForgotPasswordPage extends StatefulWidget {
   const ForgotPasswordPage({super.key, this.email = ''});
 
@@ -735,6 +743,17 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   final _confirm = TextEditingController();
 
   ResetRoute? _route;
+
+  /// The mailer's own explanation, on [ResetRoute.mailFailed] only. See
+  /// [ResetStart.message] for why this is not flattened into the route.
+  String? _routeNote;
+
+  /// True once a second code has been asked for on this screen. Only there to
+  /// stop the button silently doing nothing visible — a resend that looks
+  /// identical to no resend gets tapped four times, and each tap throws the
+  /// previous code away.
+  bool _resent = false;
+
   bool _busy = false;
   String? _error;
 
@@ -752,7 +771,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         _error = m;
       });
 
-  Future<void> _start() async {
+  Future<void> _start({bool again = false}) async {
     if (_busy) return;
     final email = _email.text.trim();
     if (!AccountRepo.validEmail(email)) {
@@ -781,6 +800,15 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     setState(() {
       _busy = false;
       _route = r.route;
+      _routeNote = r.message;
+      // A resend that fails must not leave "a new code is on its way" on screen,
+      // so this tracks the outcome rather than the tap.
+      _resent = again && r.route == ResetRoute.mailed;
+      // The old digits are wrong the moment a new code is minted. Clearing the box
+      // is not tidiness: leaving them there invites a tap on the button below,
+      // which spends one of three attempts failing against a code that no longer
+      // exists.
+      if (again) _code.clear();
     });
   }
 
@@ -846,8 +874,15 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           Text('Which account?', style: th.textTheme.titleMedium),
           Gap.xs,
           Text(
-            'Enter the email address you signed up with. Your sites and records are '
-            'untouched by this — only the password changes.',
+            // Two different sentences, because two different things happen next,
+            // and the button below says the same thing. `canMail` is the one honest
+            // way to know which — it is the field `beginPasswordReset` itself reads.
+            PasswordReset.canMail
+                ? 'Enter the email address you signed up with and we will send a '
+                    'six-digit code to it. Your sites and records are untouched by '
+                    'this — only the password changes.'
+                : 'Enter the email address you signed up with. Your sites and records '
+                    'are untouched by this — only the password changes.',
             style: th.textTheme.bodySmall,
           ),
           Gap.l,
@@ -856,7 +891,12 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           Gap.l,
           FilledButton(
             onPressed: _busy ? null : _start,
-            child: _busy ? const _Spinner() : const Text('Continue'),
+            // Named after what it does. "Continue" on a build that is about to send
+            // mail hides the one fact the person needs, and "Get OTP" on a build
+            // that cannot send any would be a lie.
+            child: _busy
+                ? const _Spinner()
+                : Text(PasswordReset.canMail ? 'Email me a code' : 'Continue'),
           ),
         ],
       );
@@ -866,7 +906,14 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(mailed ? 'Check your email' : 'Get a code from SITEBAHI', style: th.textTheme.titleMedium),
+        Text(
+          switch (_route) {
+            ResetRoute.mailed => 'Check your email',
+            ResetRoute.mailFailed => 'The email did not go out',
+            _ => 'Get a code from SITEBAHI',
+          },
+          style: th.textTheme.titleMedium,
+        ),
         Gap.xs,
         Text(_routeBlurb(), style: th.textTheme.bodySmall),
         Gap.l,
@@ -874,8 +921,16 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           controller: _code,
           label: mailed ? 'Six-digit code' : 'Code from SITEBAHI',
           hint: mailed ? '123456' : 'ABCD-EFGH',
+          // The box takes either code, and this is where that has to be said. A
+          // person whose emailed code never arrived rings the owner, gets eight
+          // characters, and needs to know they can type them here instead of going
+          // back a step and starting again.
+          helper: mailed ? 'An eight-character code from SITEBAHI also works here.' : null,
           icon: Icons.pin_outlined,
           autofocus: true,
+          // Not restricted to digits even when six digits are expected, precisely
+          // because of the line above: a formatter that drops letters would make the
+          // fallback code untypeable on the screen that recommends it.
           capitalization: TextCapitalization.characters,
         ),
         Gap.m,
@@ -898,9 +953,36 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           onPressed: _busy ? null : _finish,
           child: _busy ? const _Spinner() : const Text('Set password and log in'),
         ),
+        // Only offered when there is a mailer to ask again. On the askOwner route
+        // the button would do nothing but mint a code nobody is going to read.
+        if (PasswordReset.canMail && _route != ResetRoute.askOwner) ...[
+          Gap.s,
+          TextButton(
+            onPressed: _busy ? null : () => _start(again: true),
+            child: Text(_route == ResetRoute.mailFailed ? 'Try again' : 'Send another code'),
+          ),
+          if (_resent)
+            Text(
+              // Said after the fact, not as a warning before it: the person has
+              // already tapped, and what they need now is to know which of the two
+              // codes in their inbox is the live one.
+              'A new code is on its way. The earlier one has stopped working.',
+              style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.primary),
+              textAlign: TextAlign.center,
+            ),
+        ],
         Gap.s,
         TextButton(
-          onPressed: _busy ? null : () => setState(() => _route = null),
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                    _route = null;
+                    _routeNote = null;
+                    _resent = false;
+                    // The code belonged to the address being left behind, and it
+                    // will not work on the next one.
+                    _code.clear();
+                  }),
           child: const Text('Use a different email address'),
         ),
       ],
@@ -917,9 +999,12 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         return 'A six-digit code is on its way to $email. It works for the next 30 '
             'minutes. Then pick your new password below.';
       case ResetRoute.mailFailed:
-        return 'The code could not be emailed to $email just now. Try again in a '
-            'minute, or ask ${AppConfig.supportEmail} for a code — either will work '
-            'in the box below.';
+        // The mailer's own words when it left any, because only it knows whether
+        // this is "wait half an hour" or "today's allowance is spent, ask now". The
+        // fallback covers a mailer that threw something unreadable.
+        return '${_routeNote ?? 'The code could not be emailed to $email just now.'} '
+            'A code from ${AppConfig.supportEmail} (or WhatsApp '
+            '${AppConfig.supportPhone}) works in the box below just as well.';
       default:
         return 'This copy of ${AppConfig.appName} sends no email of its own, so the '
             'code comes from us. Message ${AppConfig.supportEmail} '

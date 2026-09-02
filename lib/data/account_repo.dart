@@ -19,6 +19,7 @@ import '../core/db.dart';
 import '../core/models.dart';
 import '../services/cloud_ledger.dart';
 import '../services/coupon_mint.dart';
+import '../services/events_api.dart';
 import '../services/password_reset.dart';
 import 'auth_guard.dart';
 
@@ -166,8 +167,20 @@ class ResetStart {
   /// Seconds to wait. Zero unless [route] is [ResetRoute.tooMany].
   final int waitSeconds;
 
-  const ResetStart(this.route, this.email) : waitSeconds = 0;
-  const ResetStart.tooMany(this.email, this.waitSeconds) : route = ResetRoute.tooMany;
+  /// Why the mail did not go out. Null except on [ResetRoute.mailFailed].
+  ///
+  /// Carried rather than flattened to "could not send" because the reasons ask
+  /// for opposite actions: "three codes already went to that address, wait half
+  /// an hour" means do nothing, and "the owner's daily email allowance is spent"
+  /// means go and ask them now. A screen with only the route to go on cannot tell
+  /// somebody which of those they are looking at, and guessing wrong wastes a
+  /// working day on a site.
+  final String? message;
+
+  const ResetStart(this.route, this.email, {this.message}) : waitSeconds = 0;
+  const ResetStart.tooMany(this.email, this.waitSeconds)
+      : route = ResetRoute.tooMany,
+        message = null;
 }
 
 /// The answer from [AccountRepo.checkPin].
@@ -757,9 +770,22 @@ class AccountRepo {
     try {
       await mailer.send(email: who, code: code, appName: AppConfig.appName);
       return ResetStart(ResetRoute.mailed, who);
+    } on EventsApiError catch (e) {
+      // The mailer's own sentence, passed through. It is the only thing that knows
+      // the difference between "three codes already went to that address, wait half
+      // an hour" and "the owner's email allowance for today is spent, go and ask
+      // them now" — opposite instructions that a bare route cannot tell apart.
+      //
+      // Typed, so only a message written to be read reaches a screen. A raw
+      // `SocketException: Failed host lookup ... errno = 11001` is not a sentence
+      // to put in front of a foreman, and `EventsApiError` is the one type in this
+      // app whose `toString` is guaranteed to be prose.
+      return ResetStart(ResetRoute.mailFailed, who, message: e.message);
     } catch (_) {
       // Said plainly rather than swallowed: "check your email" when no mail went
-      // out leaves somebody watching an inbox for half an hour.
+      // out leaves somebody watching an inbox for half an hour. No message, so the
+      // screen uses its own wording — a mailer written later cannot make a
+      // forgotten password unrecoverable by throwing something unexpected.
       return ResetStart(ResetRoute.mailFailed, who);
     }
   }
