@@ -741,6 +741,60 @@ class _DataState extends State<_Data> {
     await _load();
   }
 
+  /// "Erase all site data" — the thing the Profile screen's delete-account copy
+  /// promises exists here.
+  ///
+  /// Deliberately not offered as one tap. It is the most destructive button in the
+  /// app that is not an uninstall: unlike the recycle bin nothing waits anywhere
+  /// afterwards, and unlike a restore no rollback copy is written, because the
+  /// person asking for this is asking for the data to be gone rather than moved.
+  /// So it says what survives, points at Back up now, and asks twice.
+  Future<void> _eraseFlow() async {
+    final ok = await confirm(
+      context,
+      title: 'Erase all site data?',
+      message: 'Every site, day, entry, labour and material record, bill, payment '
+          'and photo on this device is deleted. The recycle bin does not catch '
+          'this and there is no undo.\n\n'
+          'Your sign-in, your plan and your backup files are kept — so if you might '
+          'want any of this back, close this and press Back up now first.',
+      yes: 'Continue',
+      no: 'Cancel',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+
+    final sure = await confirm(
+      context,
+      title: 'Really erase everything?',
+      message: 'Last check. This cannot be undone from inside ${AppConfig.appName}.',
+      yes: 'Yes, erase it all',
+      no: 'Keep my data',
+      destructive: true,
+    );
+    if (!sure || !mounted) return;
+
+    setState(() => _busy = true);
+    // Guarded like every other await behind a busy flag on this screen: a throw
+    // here would freeze the row on "Working…" at the moment the person had just
+    // asked for all of their data to be deleted, with nothing on screen to say
+    // whether any of it went.
+    try {
+      await context.read<AppState>().eraseSiteData();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        showSnack(context, 'The erase did not finish. Close ${AppConfig.appName} '
+            'and open it again to see what is left.', error: true);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    showSnack(context, 'All site data erased.');
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -783,6 +837,13 @@ class _DataState extends State<_Data> {
           title: 'Where files are kept',
           subtitle: 'Backups, exports and site photos',
           onTap: _copyFolder,
+        ),
+        _Row(
+          icon: Icons.delete_sweep_outlined,
+          title: 'Erase all site data',
+          subtitle: 'Keeps your sign-in and plan, removes every site',
+          tone: AppColor.danger,
+          onTap: _busy ? null : _eraseFlow,
         ),
       ],
     );

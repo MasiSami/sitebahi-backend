@@ -133,6 +133,108 @@ class AppDb {
     _db = null;
   }
 
+  /// The tables that are not the account book: who is signed in, what they have
+  /// paid for, the app's own settings and the queues that carry those two off the
+  /// device. Everything else — sites, days, entries, labour, materials, bills,
+  /// photos, alerts, the audit trail — is the ledger.
+  ///
+  /// Named here so [wipe] can be handed it by "clear the site data but keep my
+  /// account", and so the split is stated in one place instead of being implied by
+  /// two different lists in two different screens.
+  static const identityTables = <String>{
+    'users',
+    'subscriptions',
+    'coupons',
+    'coupon_redemptions',
+    'payments',
+    'settings',
+    'auth_guard',
+    // Pending account events — "this account bought Pro" — wait here for a
+    // backend that does not exist yet. Erasing site data must not throw away a
+    // payment record that has never been reported.
+    'outbox',
+  };
+
+  /// Erases what this device holds — every row in every table outside [keep], and
+  /// the files that go with them. The database is left open and usable, with the
+  /// schema intact, so the caller carries on instead of restarting the app.
+  ///
+  /// With no [keep] this is a factory reset: the account, the billing rows, the
+  /// settings and every backup file go too, and the seeded defaults are put back
+  /// as if the app had just been installed. Passing [identityTables] keeps the
+  /// sign-in, the subscription and the backups, and erases only the account book.
+  ///
+  /// WHY THIS EXISTS SEPARATELY FROM `AccountRepo.deleteAccount`
+  /// That method removes the identity and the billing rows and nothing else,
+  /// because the ledger is not owned by anybody: there is no `user_id` on
+  /// `sites`, `site_days` or `day_entries`. One device, one account book. So
+  /// "delete my account" correctly leaves the site data — the Profile screen says
+  /// so — but "erase this device and start over", which is the only way past a
+  /// forgotten app-lock PIN, must actually erase it. Without this, that escape
+  /// deleted the sign-in and left the whole ledger sitting there for the next
+  /// account created on the phone: a lock with a documented way around it.
+  ///
+  /// WHY NOT DELETE THE FILE
+  /// Every repository holds `AppDb.instance.db`, and closing to delete the file
+  /// leaves all of them pointing at a dead handle until something reopens it —
+  /// which is exactly the window in which the caller is showing a confirmation.
+  /// Sweeping the rows keeps the handle valid throughout.
+  ///
+  /// The table list comes from `sqlite_master` rather than a list written here,
+  /// so a table added by a future migration is erased on the day it is added
+  /// instead of the day somebody remembers this method exists.
+  Future<void> wipe({Set<String> keep = const {}}) async {
+    final d = db;
+    final rows = await d.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
+    );
+    final tables = [
+      for (final r in rows)
+        if (!keep.contains(r['name'])) r['name'] as String,
+    ];
+
+    // Foreign keys off for the sweep. With them on, the order of the deletes
+    // decides whether it works — a child row still pointing at a parent already
+    // gone aborts the statement — and no fixed order can be right for whatever
+    // tables a later migration adds. Nothing can be left half-erased either way,
+    // because the sweep is one transaction. The pragma is outside it on purpose:
+    // SQLite ignores a change to `foreign_keys` made inside a transaction.
+    await _tune(d, 'PRAGMA foreign_keys = OFF');
+    try {
+      await d.transaction((tx) async {
+        for (final t in tables) {
+          await tx.delete(t);
+        }
+        // Put back what a fresh install has, but only when the sweep took the
+        // settings with it. Skipping this on a factory reset would leave theme,
+        // currency and date format unreadable and the next launch reading nulls
+        // out of `prefs`; running it when `settings` was kept would collide with
+        // the rows that are still there.
+        if (tables.contains('settings')) await _seedV1(tx);
+      });
+    } finally {
+      await _tune(d, 'PRAGMA foreign_keys = ON');
+    }
+
+    // The files, after the rows. Photos and bills are as much of the ledger as
+    // the numbers are. On a factory reset `backups` goes with them, because a
+    // backup file in app storage IS the whole database and leaving it behind
+    // would make the erase a lie; on a ledger-only clear it stays, because the
+    // account and its backups are not what was being cleared. Either way, a
+    // backup already saved or sent somewhere else is out of this app's reach and
+    // still theirs.
+    final buckets = keep.isEmpty
+        ? const ['docs', 'exports', 'backups']
+        : const ['docs', 'exports'];
+    for (final bucket in buckets) {
+      final dir = await filesDir(bucket);
+      for (final entry in dir.listSync()) {
+        entry.deleteSync(recursive: true);
+      }
+    }
+  }
+
   Future<void> _migrate(Database d, int from, int to) async {
     if (from < 1) {
       for (final stmt in _schemaV1) {
@@ -838,7 +940,7 @@ const _schemaV7 = <String>[
   ''',
 ];
 
-Future<void> _seedV1(Database d) async {
+Future<void> _seedV1(DatabaseExecutor d) async {
   final t = nowMs();
 
   // No coupons are seeded, on purpose.

@@ -95,25 +95,37 @@ class _SiteTotalPageState extends State<SiteTotalPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final app = context.read<AppState>();
-    final totals = await app.sitesRepo.totals(widget.siteId, fromDate: _from, toDate: _to);
-    _breakdown.clear();
-    for (final kind in EntryKind.all) {
-      if (totals.kind(kind) == 0) continue;
-      _breakdown[kind] = await app.daysRepo.categoryBreakdown(
-        kind,
-        siteId: widget.siteId,
-        fromDate: _from,
-        toDate: _to,
-      );
+    // try/finally for the flag. This one runs a loop of reads — one per entry
+    // kind that has a non-zero total — so it has more chances to throw than most,
+    // and it is reached again from every change of date range. Left bare, one
+    // unreadable row turned the whole totals page into a spinner with no end.
+    try {
+      final totals = await app.sitesRepo.totals(widget.siteId, fromDate: _from, toDate: _to);
+      _breakdown.clear();
+      for (final kind in EntryKind.all) {
+        if (totals.kind(kind) == 0) continue;
+        _breakdown[kind] = await app.daysRepo.categoryBreakdown(
+          kind,
+          siteId: widget.siteId,
+          fromDate: _from,
+          toDate: _to,
+        );
+      }
+      final days = await app.daysRepo.days(widget.siteId, fromDate: _from, toDate: _to);
+      days.sort((a, b) => b.expensePaise.compareTo(a.expensePaise));
+      if (!mounted) return;
+      setState(() {
+        _totals = totals;
+        _topDays = days.take(5).toList();
+      });
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Could not work out the totals for that period. Try a '
+            'different date range.', error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-    final days = await app.daysRepo.days(widget.siteId, fromDate: _from, toDate: _to);
-    days.sort((a, b) => b.expensePaise.compareTo(a.expensePaise));
-    if (!mounted) return;
-    setState(() {
-      _totals = totals;
-      _topDays = days.take(5).toList();
-      _loading = false;
-    });
   }
 
   @override

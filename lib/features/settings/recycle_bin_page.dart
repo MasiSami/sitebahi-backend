@@ -34,12 +34,21 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final list = await context.read<AppState>().sitesRepo.recycleBin();
-    if (!mounted) return;
-    setState(() {
-      _sites = list;
-      _loading = false;
-    });
+    // try/finally for the flag: this page is a full-screen LoadingState until the
+    // list arrives, so a throw here left it spinning for ever with no way to see
+    // the bin or to empty it.
+    try {
+      final list = await context.read<AppState>().sitesRepo.recycleBin();
+      if (!mounted) return;
+      setState(() => _sites = list);
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Could not read the recycle bin. Go back and open it '
+            'again.', error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _restore(Site s) async {

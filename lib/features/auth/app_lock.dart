@@ -140,8 +140,10 @@ class _AppLockScreenState extends State<AppLockScreen> {
           'The PIN is not stored anywhere — only a one-way fingerprint of it is — '
           'and there is no server to reset it against. So there is exactly one way '
           'back in: erase this device\'s ${AppConfig.appName} data and start over.\n\n'
-          'Every site, day, entry, bill and photo in this account goes. If you have '
-          'a backup file, install again and restore it instead of doing this.',
+          'Every site, day, entry, bill and photo goes, and so do the backup files '
+          'kept inside the app. A backup you have already saved or sent somewhere '
+          'else is still yours — install again and restore that instead of doing '
+          'this.',
       yes: 'Erase and start over',
       no: 'Keep trying',
       destructive: true,
@@ -159,7 +161,31 @@ class _AppLockScreenState extends State<AppLockScreen> {
     );
     if (!really || !mounted) return;
 
-    await context.read<AppState>().forgetPinAndErase();
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    // The one escape from a forgotten PIN, so a silent failure here is the worst
+    // outcome this screen has: no spinner, no message, nothing — and the person
+    // stays locked out for good, having just agreed to lose everything. There is
+    // no retry worth offering either, because whatever stopped the erase will
+    // stop it again, so this names the one thing that always works.
+    //
+    // On failure the screen stays locked, which is deliberate and comes from
+    // [AppState.forgetPinAndErase]: the data is still there, so the lock must
+    // still be in front of it.
+    try {
+      await context.read<AppState>().forgetPinAndErase();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'The data could not be erased. Uninstall ${AppConfig.appName} '
+              'and install it again to start over.';
+        });
+      }
+    }
   }
 
   String get _waitLabel {

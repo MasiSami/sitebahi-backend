@@ -38,15 +38,26 @@ class _AlertsPageState extends State<AlertsPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final app = context.read<AppState>();
-    // Re-run the rules on open so the list reflects the ledger as it is now,
-    // then read the feed back.
-    await app.runAlertRules();
-    final list = await app.alertsRepo.feed(includeResolved: _showResolved, limit: 200);
-    if (!mounted) return;
-    setState(() {
-      _alerts = list;
-      _loading = false;
-    });
+    // try/finally for the flag. This page shows a full-screen LoadingState and
+    // has no pull-to-refresh, so `_loading` left true by a throw is a spinner
+    // that never stops with nothing on the screen but the back button — and
+    // `runAlertRules` walks the whole ledger, which is the most likely thing here
+    // to meet a row it cannot read.
+    try {
+      // Re-run the rules on open so the list reflects the ledger as it is now,
+      // then read the feed back.
+      await app.runAlertRules();
+      final list = await app.alertsRepo.feed(includeResolved: _showResolved, limit: 200);
+      if (!mounted) return;
+      setState(() => _alerts = list);
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Could not load the alerts just now. Go back and open '
+            'this again.', error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _markAllRead() async {

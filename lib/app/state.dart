@@ -18,6 +18,7 @@ import '../data/account_repo.dart';
 import '../data/master_repo.dart';
 import '../data/site_repo.dart';
 import '../services/alerts.dart';
+import '../services/cloud_ledger.dart';
 
 enum BootStage { cold, opening, ready, failed }
 
@@ -395,6 +396,28 @@ class AppState extends ChangeNotifier {
     await signOut();
   }
 
+  /// Erases the account book and keeps the account.
+  ///
+  /// The other half of what [deleteAccount] does not do. Nothing in the ledger
+  /// belongs to a user — there is no `user_id` on `sites` — so deleting an account
+  /// leaves every site, day and photo behind, and the Profile screen says as much:
+  /// "site data stays until you uninstall or clear it from Settings". This is the
+  /// thing that sentence points at. Without it the sentence named a screen that
+  /// had no such button, and the only way to be rid of the data was to uninstall.
+  ///
+  /// The sign-in, the subscription, the payment records and the backup files all
+  /// survive, because none of them is site data and losing a paid plan to a
+  /// spring-clean would be its own bug.
+  Future<void> eraseSiteData() async {
+    await AppDb.instance.wipe(keep: AppDb.identityTables);
+    // The caches the home screen reads. They still hold the sites that no longer
+    // exist, and nothing else clears them.
+    await refreshSites();
+    await refreshRates();
+    await refreshAlerts();
+    notifyListeners();
+  }
+
   // =========================================================================
   // app lock
   // =========================================================================
@@ -470,8 +493,55 @@ class AppState extends ChangeNotifier {
   /// is the same as having uninstalled the app, and the UI says exactly that
   /// while pointing at Backup.
   Future<void> forgetPinAndErase() async {
-    await clearAppLockPin();
-    await deleteAccount();
+    // Read the identity before anything is destroyed: the tombstone at the bottom
+    // has to name whose account is gone, and after the wipe there is no row left
+    // to read it from.
+    final u = user;
+
+    // THE ORDER BELOW IS THE SECURITY OF THE SCREEN THAT CALLS THIS.
+    //
+    // The data goes first, and nothing else happens until it has. This method
+    // used to clear the PIN and then call `deleteAccount`, which removes the
+    // identity and the billing rows and — because nothing in the ledger is owned
+    // by a user — left every site, day, entry and photo exactly where they were.
+    // So the one documented escape from a forgotten PIN erased the sign-in,
+    // dropped the lock, and handed the intact account book to whoever was holding
+    // the phone: they signed up with their own address and read all of it. An
+    // escape hatch that leaves the data behind is not an escape hatch, it is the
+    // lock's own bypass, and it was worse than no "Forgot PIN?" button at all.
+    //
+    // `wipe` also clears `settings`, which is where the PIN digest and the
+    // signed-in account id live, so clearing the PIN separately is no longer a
+    // step — it is a consequence of the erase rather than a thing that can
+    // succeed while the erase fails.
+    await AppDb.instance.wipe();
+
+    // Only now, and this is the boundary the try/catch in AppLockScreen exists
+    // for: if `wipe` threw, this line is not reached, the screen stays locked over
+    // data that is still there, and the caller tells them to uninstall instead.
+    // Lifting the lock on a failed erase is the bypass all over again.
+    locked = false;
+
+    // The seeded defaults the wipe put back — theme, currency, date format.
+    await _loadPrefs();
+
+    // The tombstone is queued after the wipe, never before: it waits in `outbox`,
+    // which the wipe empties, so an event recorded first would be erased by the
+    // very thing it reports. `CloudLedger.record` does not throw.
+    if (u != null) {
+      await CloudLedger.record(
+        CloudEventKind.accountDeleted,
+        accountId: u.id,
+        phone: u.phone,
+        email: u.email,
+        name: u.name,
+      );
+    }
+
+    // Clears the in-memory copies of everything just erased and notifies once,
+    // with `locked` already false, so the router makes a single clean move to the
+    // sign-up screen rather than flashing the lock on the way.
+    await signOut();
   }
 
   // =========================================================================

@@ -35,14 +35,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// The flags whose whole purpose is to disable a control while work is in flight.
-/// A screen that invents a new name for one should add it here.
-const _flags = [
-  '_busy = true',
-  '_saving = true',
-  '_sending = true',
-  'Loading = true',
-];
+/// The flags whose whole purpose is to disable a control or show a spinner while
+/// work is in flight. Matched by shape rather than by a list of exact names, so a
+/// screen that invents `_uploading` or `_checkingNow` is covered on the day it is
+/// written instead of on the day somebody remembers to add it here. The first
+/// version of this list was four literal strings and missed `_loading` because it
+/// had spelled the name with a capital L.
+final _flagRaised =
+    RegExp(r'\b\w*(busy|saving|sending|loading|working|checking)\s*=\s*true\b',
+        caseSensitive: false);
 
 /// Where a method begins: exactly two spaces of indent — a direct member of a
 /// class — then a letter, `_` or `@`, ending in the brace that opens the body.
@@ -75,7 +76,7 @@ List<_Site> _scan() {
     if (!f.path.endsWith('.dart')) continue;
     final src = f.readAsLinesSync();
     for (var i = 0; i < src.length; i++) {
-      if (!_flags.any(src[i].contains)) continue;
+      if (!_flagRaised.hasMatch(src[i])) continue;
       if (_fieldInit.hasMatch(src[i])) continue;
 
       // Walk back to the method that owns this line.
