@@ -562,17 +562,25 @@ class BillingRepo with _Soft {
     return (ok: true, error: null);
   }
 
+  /// One transaction, like [savePayment], because the bill's `received_paise` is
+  /// a cached column and this is the only other thing that writes it. Two
+  /// separate statements left a window where the receipt was gone and the bill
+  /// still claimed the money.
   Future<void> deletePayment(String id) async {
-    final rows = await d.query('site_payments', columns: ['ra_bill_id'], where: 'id = ?', whereArgs: [id], limit: 1);
-    await d.update('site_payments', {'deleted_at': nowMs()}, where: 'id = ?', whereArgs: [id]);
-    final billId = rows.isEmpty ? null : rows.first['ra_bill_id'] as String?;
-    if (billId != null) {
-      await d.rawUpdate(
-        'UPDATE ra_bills SET received_paise = (SELECT COALESCE(SUM(amount_paise),0) FROM site_payments '
-        'WHERE ra_bill_id = ? AND deleted_at IS NULL) WHERE id = ?',
-        [billId, billId],
-      );
-    }
+    await d.transaction((tx) async {
+      final rows = await tx.query('site_payments',
+          columns: ['ra_bill_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return;
+      await tx.update('site_payments', {'deleted_at': nowMs()}, where: 'id = ?', whereArgs: [id]);
+      final billId = rows.first['ra_bill_id'] as String?;
+      if (billId != null) {
+        await tx.rawUpdate(
+          'UPDATE ra_bills SET received_paise = (SELECT COALESCE(SUM(amount_paise),0) FROM site_payments '
+          'WHERE ra_bill_id = ? AND deleted_at IS NULL) WHERE id = ?',
+          [billId, billId],
+        );
+      }
+    });
   }
 
   Future<({int billed, int received, int outstanding})> summary(String siteId) async {
