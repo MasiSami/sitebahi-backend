@@ -131,11 +131,25 @@ class SiteRepo {
     });
   }
 
+  /// Undo of [delete], and only of [delete].
+  ///
+  /// `delete` stamps the site, its days and its entries with one timestamp, so
+  /// the undo matches on that exact value rather than clearing `deleted_at`
+  /// wholesale. A day the user had already removed by hand, and every entry
+  /// inside it, was stamped earlier and stays removed — which is the difference
+  /// between undoing a delete and undoing every delete that ever happened to
+  /// this site. Restoring used to bring all of them back.
   Future<void> restore(String id) async {
+    final rows = await _d.query('sites', columns: ['deleted_at'], where: 'id = ?', whereArgs: [id], limit: 1);
+    if (rows.isEmpty) return;
+    final stamp = asIntOrNull(rows.first['deleted_at']);
+    if (stamp == null) return; // not deleted — nothing to undo
     await _d.transaction((tx) async {
       await tx.update('sites', {'deleted_at': null, 'updated_at': nowMs()}, where: 'id = ?', whereArgs: [id]);
-      await tx.update('site_days', {'deleted_at': null}, where: 'site_id = ?', whereArgs: [id]);
-      await tx.update('day_entries', {'deleted_at': null}, where: 'site_id = ?', whereArgs: [id]);
+      await tx.update('site_days', {'deleted_at': null},
+          where: 'site_id = ? AND deleted_at = ?', whereArgs: [id, stamp]);
+      await tx.update('day_entries', {'deleted_at': null},
+          where: 'site_id = ? AND deleted_at = ?', whereArgs: [id, stamp]);
       await writeAudit(tx, action: 'site.restore', entity: 'sites', entityId: id);
     });
   }
@@ -424,9 +438,17 @@ class DayRepo {
     if (existing.isNotEmpty) {
       final row = existing.first;
       if (row['deleted_at'] != null) {
-        await _d.update('site_days', {'deleted_at': null, 'updated_at': nowMs()},
-            where: 'id = ?', whereArgs: [row['id']]);
-        await _renumber(siteId);
+        await _d.transaction((tx) async {
+          await tx.update('site_days', {'deleted_at': null, 'updated_at': nowMs()},
+              where: 'id = ?', whereArgs: [row['id']]);
+          // The day comes back empty, because that is what "Add new day" means:
+          // the entries that went with it stay removed. The rollups are
+          // recomputed rather than trusted — a row soft-deleted by an older
+          // build still carries the totals it had at the time, and `recomputeAll`
+          // never repairs them because it skips deleted days.
+          await _recomputeTx(tx, asStr(row['id']));
+          await _renumberTx(tx, siteId);
+        });
       }
       return (await day(asStr(row['id'])))!;
     }
@@ -482,7 +504,18 @@ class DayRepo {
     final t = nowMs();
     await _d.transaction((tx) async {
       await tx.update('site_days', {'deleted_at': t, 'updated_at': t}, where: 'id = ?', whereArgs: [id]);
-      await tx.update('day_entries', {'deleted_at': t}, where: 'site_day_id = ?', whereArgs: [id]);
+      // `AND deleted_at IS NULL` so an entry the user had already removed keeps
+      // its own stamp. [restore] tells "removed with its parent" from "removed by
+      // hand" by comparing stamps, and overwriting them here made every earlier
+      // deletion look like part of this one.
+      await tx.update('day_entries', {'deleted_at': t},
+          where: 'site_day_id = ? AND deleted_at IS NULL', whereArgs: [id]);
+      // The rollups on this row are a cache, and nothing else recomputes a
+      // deleted day — `recomputeAll` skips them. Left alone they kept the money
+      // the day held, and `addDay` revives this very row for the same date one
+      // tap later: remove the last day, press Add new day, and the day came back
+      // showing a total with no line items behind it.
+      await _recomputeTx(tx, id);
       await enqueueOutbox(tx, entity: 'site_days', entityId: id, op: 'delete');
       await writeAudit(tx, action: 'day.delete', entity: 'site_days', entityId: id, detail: Fmt.date(d.date));
       await _renumberTx(tx, d.siteId);
@@ -491,8 +524,6 @@ class DayRepo {
 
   /// Day 1, Day 2, Day 3 … always follow calendar order, even when the user
   /// back-fills a missed date.
-  Future<void> _renumber(String siteId) => _d.transaction((tx) => _renumberTx(tx, siteId));
-
   Future<void> _renumberTx(DatabaseExecutor tx, String siteId) async {
     final rows = await tx.query(
       'site_days',
