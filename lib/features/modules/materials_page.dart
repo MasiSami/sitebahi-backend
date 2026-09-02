@@ -577,16 +577,24 @@ class _MoveFormState extends State<_MoveForm> {
         return;
       }
       setState(() => _saving = true);
-      await _repo.move(
-        materialId: widget.item.id,
-        type: 'adjust',
-        qty: delta,
-        ratePaise: widget.item.ratePaise,
-        siteId: widget.siteId,
-        date: _date,
-        ref: _ref.text.trim().isEmpty ? null : _ref.text.trim(),
-        remark: _remark.text.trim().isEmpty ? 'Physical count' : _remark.text.trim(),
-      );
+      try {
+        await _repo.move(
+          materialId: widget.item.id,
+          type: 'adjust',
+          qty: delta,
+          ratePaise: widget.item.ratePaise,
+          siteId: widget.siteId,
+          date: _date,
+          ref: _ref.text.trim().isEmpty ? null : _ref.text.trim(),
+          remark: _remark.text.trim().isEmpty ? 'Physical count' : _remark.text.trim(),
+        );
+      } catch (_) {
+        if (mounted) {
+          setState(() => _saving = false);
+          showSnack(context, 'That correction was not saved. Try again.', error: true);
+        }
+        return;
+      }
     } else {
       if (typed <= 0) {
         showSnack(context, 'Enter a quantity.', error: true);
@@ -603,16 +611,26 @@ class _MoveFormState extends State<_MoveForm> {
         if (!ok || !mounted) return;
       }
       setState(() => _saving = true);
-      await _repo.move(
-        materialId: widget.item.id,
-        type: widget.type,
-        qty: typed,
-        ratePaise: Money.parse(_rate.text) ?? widget.item.ratePaise,
-        siteId: widget.siteId,
-        date: _date,
-        ref: _ref.text.trim().isEmpty ? null : _ref.text.trim(),
-        remark: _remark.text.trim().isEmpty ? null : _remark.text.trim(),
-      );
+      // Guarded like the correction above: a throw here left this sheet spinning
+      // with no message, and the only way out was to kill the app.
+      try {
+        await _repo.move(
+          materialId: widget.item.id,
+          type: widget.type,
+          qty: typed,
+          ratePaise: Money.parse(_rate.text) ?? widget.item.ratePaise,
+          siteId: widget.siteId,
+          date: _date,
+          ref: _ref.text.trim().isEmpty ? null : _ref.text.trim(),
+          remark: _remark.text.trim().isEmpty ? null : _remark.text.trim(),
+        );
+      } catch (_) {
+        if (mounted) {
+          setState(() => _saving = false);
+          showSnack(context, 'That entry was not saved. Try again.', error: true);
+        }
+        return;
+      }
     }
     if (mounted) Navigator.pop(context, true);
   }

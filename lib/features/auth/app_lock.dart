@@ -90,7 +90,25 @@ class _AppLockScreenState extends State<AppLockScreen> {
       _invalid = false;
     });
 
-    final r = await context.read<AppState>().tryUnlock(pin);
+    // A throw here is the worst failure in the app. This screen is the only door,
+    // and a spinner that never stops on it locks somebody out of their own ledger
+    // with nothing left to press — the same shape of bug as the sign-in that span
+    // for ever. Whatever went wrong below, the keypad comes back.
+    final PinCheck r;
+    try {
+      r = await context.read<AppState>().tryUnlock(pin);
+    } catch (_) {
+      if (mounted) {
+        _pin.clear();
+        setState(() {
+          _busy = false;
+          _invalid = false;
+          _error = 'Something went wrong checking that PIN. Try it again.';
+        });
+        _focus.requestFocus();
+      }
+      return;
+    }
     if (!mounted) return;
 
     if (r.ok) {
@@ -332,7 +350,18 @@ class _PinSetupFormState extends State<_PinSetupForm> {
 
     switch (_stage) {
       case _Stage.current:
-        final r = await app.accounts.checkPin(pin);
+        // Guarded for the same reason the unlock screen is: `_reset` is the only
+        // thing that puts the keypad back, so a throw on the way to it leaves a
+        // dead screen with no error on it.
+        final PinCheck r;
+        try {
+          r = await app.accounts.checkPin(pin);
+        } catch (_) {
+          if (mounted) {
+            _reset(_Stage.current, error: 'Something went wrong. Try that PIN again.');
+          }
+          return;
+        }
         if (!mounted) return;
         if (!r.ok) {
           _reset(
@@ -362,7 +391,18 @@ class _PinSetupFormState extends State<_PinSetupForm> {
           _reset(_Stage.fresh, error: 'Those two did not match. Start again.');
           return;
         }
-        await app.setAppLockPin(pin);
+        // If the write fails the pair that was typed is worthless, so this goes
+        // back to the start of the pair rather than sitting on the second box
+        // waiting for a confirmation of a PIN that was never saved.
+        try {
+          await app.setAppLockPin(pin);
+        } catch (_) {
+          if (mounted) {
+            _first = '';
+            _reset(_Stage.fresh, error: 'That PIN could not be saved. Choose one again.');
+          }
+          return;
+        }
         if (!mounted) return;
         Navigator.pop(context, true);
     }

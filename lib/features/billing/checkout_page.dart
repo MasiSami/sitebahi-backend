@@ -230,34 +230,52 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
       _error = null;
       _autoNote = null;
     });
-    final r = await const AutoPayGateway().open(
-      payment: p,
-      email: app.user?.email,
-      name: app.user?.name,
-    );
-    if (!mounted) return;
-
-    // The link id is stored even when the browser refused to open, because the
-    // page exists at the gateway either way and the payer may finish it by
-    // pasting the address. Losing the reference would orphan a real payment.
-    final link = r.link;
-    if (link != null) {
-      await app.accounts.attachGatewayOrder(p.id, orderId: link.id, method: PayMethod.paymentPage);
-      final fresh = await app.accounts.payment(p.id);
-      if (!mounted) return;
-      if (fresh != null) _payment = fresh;
+    // The gateway call, the order it creates and the re-read of the payment are
+    // one guarded run. A throw part-way used to freeze this screen, and it is the
+    // one screen where freezing costs money: the payment page may already exist
+    // at the gateway with the payer's money on the way to it.
+    final PayLaunch launch;
+    final PayLink? link;
+    try {
+      final r = await const AutoPayGateway().open(
+        payment: p,
+        email: app.user?.email,
+        name: app.user?.name,
+      );
+      launch = r.launch;
+      // The link id is stored even when the browser refused to open, because the
+      // page exists at the gateway either way and the payer may finish it by
+      // pasting the address. Losing the reference would orphan a real payment.
+      link = r.link;
+      if (link != null) {
+        await app.accounts.attachGatewayOrder(p.id, orderId: link.id, method: PayMethod.paymentPage);
+        final fresh = await app.accounts.payment(p.id);
+        if (!mounted) return;
+        if (fresh != null) _payment = fresh;
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _autoNote = null;
+          _error = 'The payment page could not be opened. If one did open in your '
+              'browser, finish it there — otherwise pay by UPI below.';
+        });
+      }
+      return;
     }
+    if (!mounted) return;
 
     setState(() {
       _busy = false;
       _link = link;
-      _error = r.launch.opened ? null : r.launch.error;
-      _autoNote = r.launch.opened
+      _error = launch.opened ? null : launch.error;
+      _autoNote = launch.opened
           ? 'Waiting for the payment. Finish it in the page that just opened — '
               'Pro switches on here by itself, you do not have to type anything.'
           : null;
     });
-    if (r.launch.opened) _startPolling();
+    if (launch.opened) _startPolling();
   }
 
   void _startPolling() {
@@ -287,8 +305,26 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
     if (p.status == 'success') return;
     _checking = true;
     if (byHand && mounted) setState(() => _busy = true);
-    final st = await const AutoPayGateway().check(p.id);
-    _checking = false;
+    // `_checking` is the re-entry guard for both the timer and the button, so a
+    // throw that left it true would silently stop every future check on this
+    // screen — the poll would keep firing and keep returning at the first line.
+    // The finally is what makes a failed check cost one check rather than all of
+    // them.
+    final PayLinkStatus st;
+    try {
+      st = await const AutoPayGateway().check(p.id);
+    } catch (_) {
+      if (mounted && byHand) {
+        setState(() {
+          _busy = false;
+          _autoNote = 'Could not reach the payment page just now. Check again in '
+              'a moment.';
+        });
+      }
+      return;
+    } finally {
+      _checking = false;
+    }
     if (!mounted) return;
 
     if (st.isPaid) {
@@ -296,19 +332,35 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
       // The one call that grants Pro. `confirmPayment` is idempotent, so a timer
       // tick that overlaps a manual check cannot activate twice or double-count
       // the sale in the owner's totals.
-      final r = await app.accounts.confirmPayment(
-        p.id,
-        gatewayPaymentId: st.gatewayPaymentId,
-        gatewaySignature: 'auto-verified',
-      );
-      await app.refreshEntitlements();
+      final bool granted;
+      final String? failure;
+      try {
+        final r = await app.accounts.confirmPayment(
+          p.id,
+          gatewayPaymentId: st.gatewayPaymentId,
+          gatewaySignature: 'auto-verified',
+        );
+        await app.refreshEntitlements();
+        granted = r.ok;
+        failure = r.message;
+      } catch (_) {
+        // The gateway has said the money arrived, so this never claims failure.
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _error = 'The payment went through but this screen could not finish. '
+                'Close it and open Plans again.';
+          });
+        }
+        return;
+      }
       if (!mounted) return;
       setState(() => _busy = false);
-      if (r.ok) {
+      if (granted) {
         showSnack(context, 'Payment received — Pro is on.');
         Navigator.pop(context, true);
       } else {
-        setState(() => _error = r.message);
+        setState(() => _error = failure);
       }
       return;
     }
@@ -371,11 +423,27 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
       _busy = true;
       _error = null;
     });
-    final r = await Payments(setup).upi.open(
-          amountPaise: p.payablePaise,
-          reference: p.id,
-          note: Payments(setup).noteFor(p.months),
-        );
+    // Handing off to a UPI app can throw on a device where the platform channel
+    // is missing or the intent is refused outright. Nothing has been charged in
+    // that case, and the copy-the-id block below still works, so this reports and
+    // gets out of the way rather than blocking the screen.
+    final PayLaunch r;
+    try {
+      r = await Payments(setup).upi.open(
+            amountPaise: p.payablePaise,
+            reference: p.id,
+            note: Payments(setup).noteFor(p.months),
+          );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'No UPI app could be opened. Copy the UPI id below and pay '
+              'from your payment app instead.';
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -401,20 +469,43 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
       _busy = true;
       _error = null;
     });
-    final p = await _ensurePayment();
-    if (p == null || !mounted) return;
-    final r = await app.accounts.submitUtr(p.id, utr);
-    final fresh = await app.accounts.payment(p.id);
+    // The UTR is the payer's only proof that money left their account, so a
+    // frozen Submit here is worse than a plain error: they cannot tell whether it
+    // was recorded and the number is not stored anywhere else. The field keeps
+    // what they typed, so trying again costs one tap.
+    final bool ok;
+    final String? failure;
+    try {
+      final p = await _ensurePayment();
+      if (p == null || !mounted) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
+      final r = await app.accounts.submitUtr(p.id, utr);
+      final fresh = await app.accounts.payment(p.id);
+      if (!mounted) return;
+      _payment = fresh;
+      ok = r.ok;
+      failure = r.message;
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'That reference was not saved. Check the connection and press '
+              'Submit again — the number in the box is still yours.';
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
-      _payment = fresh;
       _busy = false;
       // A refusal here is almost always the same mistake — the UTR of a payment
       // already used — so it belongs beside the field, not in a snackbar that
       // slides away while they are still reading it.
-      _error = r.ok ? null : r.message;
+      _error = ok ? null : failure;
     });
-    if (r.ok) {
+    if (ok) {
       showSnack(context, 'Reference saved. Send it to the owner to switch Pro on.');
     }
   }
@@ -459,14 +550,34 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
       _busy = true;
       _error = null;
     });
-    final r = await app.accounts.confirmPayment(p.id, gatewayPaymentId: 'offline:${_code.text.trim()}');
-    await app.refreshEntitlements();
+    // Both awaits in one guard. The bad case is `refreshEntitlements` throwing
+    // after `confirmPayment` succeeded: Pro is on and the activation code is
+    // spent, and a frozen screen would read as a failure and send somebody back
+    // to the owner for a second code. So the message points at the history rather
+    // than claiming anything about the outcome.
+    final bool confirmed;
+    final String? failure;
+    try {
+      final r = await app.accounts.confirmPayment(p.id, gatewayPaymentId: 'offline:${_code.text.trim()}');
+      await app.refreshEntitlements();
+      confirmed = r.ok;
+      failure = r.message;
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Something went wrong. Close this screen and open Plans ▸ '
+              'Payment history to see whether it went through.';
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() => _busy = false);
-    if (r.ok) {
+    if (confirmed) {
       Navigator.pop(context, true);
     } else {
-      setState(() => _error = r.message);
+      setState(() => _error = failure);
     }
   }
 
@@ -691,8 +802,14 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
                             _busy = true;
                             _error = null;
                           });
-                          await _ensurePayment();
-                          if (mounted) setState(() => _busy = false);
+                          // The only control on the screen at this point. A throw
+                          // here used to disable it for good, leaving a checkout
+                          // with nothing on it that could be pressed.
+                          try {
+                            await _ensurePayment();
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
+                          }
                         },
                   icon: const Icon(Icons.refresh_rounded, size: 17),
                   label: const Text('Try again'),

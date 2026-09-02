@@ -80,13 +80,27 @@ class _ChangePasswordState extends State<_ChangePassword> {
     // Two calls, because two different things are being asked. With an existing
     // password the current one has to be proved; without one there is nothing to
     // prove and demanding it would lock the account out of its own ledger.
-    final r = widget.hasExisting
-        ? await app.accounts.changePassword(
-            userId: app.user!.id,
-            current: _current.text,
-            next: _next.text,
-          )
-        : await app.accounts.setPassword(userId: app.user!.id, password: _next.text);
+    // Guarded where the flag is raised rather than behind a helper, so that the
+    // handler is visible at the point it matters: without it, a throw in either
+    // branch left Save disabled and spinning with nothing on screen to say why.
+    final AuthResult r;
+    try {
+      r = widget.hasExisting
+          ? await app.accounts.changePassword(
+              userId: app.user!.id,
+              current: _current.text,
+              next: _next.text,
+            )
+          : await app.accounts.setPassword(userId: app.user!.id, password: _next.text);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Something went wrong. Try again.';
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     if (r.ok) {
       Navigator.pop(context, true);

@@ -67,7 +67,16 @@ class _PlansPageState extends State<PlansPage> {
 
   Future<void> _trial() async {
     setState(() => _busy = true);
-    final r = await app.startTrial();
+    final ({bool ok, String message}) r;
+    try {
+      r = await app.startTrial();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        showSnack(context, 'Could not start the trial just now. Try again.', error: true);
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() => _busy = false);
     showSnack(context, r.message, error: !r.ok);
@@ -86,16 +95,36 @@ class _PlansPageState extends State<PlansPage> {
     if (!ok || !mounted) return;
 
     setState(() => _busy = true);
-    final start = await app.accounts.startPayment(
-      userId: app.userId,
-      q: q,
-      method: PayMethodName.couponFull,
-    );
-    await app.refreshEntitlements();
+    // Both awaits inside one guard, because the damaging case is the second one
+    // throwing after the first has succeeded: the coupon is spent and Pro is on,
+    // and a frozen screen would read as "it did not work" and invite a second
+    // attempt with a code that can only be used once. So the message says look
+    // rather than saying it failed.
+    final bool activated;
+    try {
+      final start = await app.accounts.startPayment(
+        userId: app.userId,
+        q: q,
+        method: PayMethodName.couponFull,
+      );
+      await app.refreshEntitlements();
+      activated = start.activatedNow || start.alreadyPaid;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        showSnack(
+          context,
+          'Something went wrong. Close this screen and open Plans again to see '
+              'whether the code went through — do not redeem it a second time.',
+          error: true,
+        );
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() => _busy = false);
 
-    if (start.activatedNow || start.alreadyPaid) {
+    if (activated) {
       await _done('Pro is active', 'Redeemed ${q.coupon!.code}. '
           'Everything is unlocked until ${Fmt.date(app.subscription?.expiresAt)}.');
     } else {

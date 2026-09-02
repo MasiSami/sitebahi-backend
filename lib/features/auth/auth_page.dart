@@ -797,7 +797,19 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       _busy = true;
       _error = null;
     });
-    final r = await context.read<AppState>().beginPasswordReset(email);
+    // Guarded like the sign-in button. Get code is the first thing somebody who
+    // is already locked out presses, and a spinner that never stops here leaves
+    // them with no code, no error and no second route on screen.
+    final ResetStart r;
+    try {
+      r = await context.read<AppState>().beginPasswordReset(email);
+    } catch (_) {
+      if (mounted) {
+        _fail('Could not ask for a code just now. Check the connection and try '
+            'again, or ask the owner for a code.');
+      }
+      return;
+    }
     if (!mounted) return;
     if (r.route == ResetRoute.noAccount) {
       _fail('No account uses $email. Check the spelling, or sign up instead.');
@@ -846,11 +858,24 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       _busy = true;
       _error = null;
     });
-    final r = await context.read<AppState>().completePasswordReset(
-          email: _email.text.trim(),
-          code: _code.text,
-          newPassword: _password.text,
-        );
+    // The password may well have been changed before whatever threw — the write
+    // happens before the sign-in that follows it — so this says "try logging in"
+    // rather than "it failed", which would send somebody to ask for a third code
+    // against a password that is already the new one.
+    final AuthResult r;
+    try {
+      r = await context.read<AppState>().completePasswordReset(
+            email: _email.text.trim(),
+            code: _code.text,
+            newPassword: _password.text,
+          );
+    } catch (_) {
+      if (mounted) {
+        _fail('Something went wrong. Close this and try logging in with the new '
+            'password — it may already have been set.');
+      }
+      return;
+    }
     if (!mounted) return;
     if (r.ok) {
       Navigator.of(context).pop(true);
@@ -1069,12 +1094,26 @@ class _OnboardingPageState extends State<OnboardingPage> {
       _err = null;
     });
     final app = context.read<AppState>();
-    await app.saveProfile(
-      name: _name.text.trim(),
-      companyName: _company.text.trim(),
-      companyAddress: _city.text.trim().isEmpty ? null : _city.text.trim(),
-      markOnboarded: true,
-    );
+    // The first screen a new account ever sees, and the only way off it. A throw
+    // in `saveProfile` used to leave Continue spinning for ever on an account
+    // that existed and worked — the same defect as the sign-in button, one screen
+    // later.
+    try {
+      await app.saveProfile(
+        name: _name.text.trim(),
+        companyName: _company.text.trim(),
+        companyAddress: _city.text.trim().isEmpty ? null : _city.text.trim(),
+        markOnboarded: true,
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _err = 'Could not save that just now. Try again.';
+        });
+      }
+      return;
+    }
     // AppShell switches to Home once `onboarded` flips.
   }
 

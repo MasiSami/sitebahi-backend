@@ -630,7 +630,21 @@ class _DataState extends State<_Data> {
 
   Future<void> _run(Future<BackupResult> Function() job) async {
     setState(() => _busy = true);
-    final r = await job();
+    // Backup and share both touch the disk and the share sheet, and either can
+    // throw outright rather than answering a failed BackupResult. Left bare, that
+    // stuck this row on "Working…" for good, with no message and no way to press
+    // it again.
+    final BackupResult r;
+    try {
+      r = await job();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        showSnack(context, 'That did not finish. Check there is space on the '
+            'device and try again.', error: true);
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() => _busy = false);
     showSnack(context, r.message, error: !r.ok);
@@ -699,11 +713,27 @@ class _DataState extends State<_Data> {
     if (!ok || !mounted) return;
 
     setState(() => _busy = true);
-    final r = await Backup.restore(file);
-    if (!mounted) return;
-    if (r.ok) {
-      // The database object was swapped underneath us — rebuild all app state.
-      await context.read<AppState>().boot();
+    // The most important guard in this file. `Backup.restore` swaps the database
+    // out from under the running app and `boot()` builds everything back on top
+    // of it; a throw in either used to freeze this screen on "Working…" at the
+    // exact moment the person had just replaced all of their data and had no way
+    // to tell whether it had worked. Reopening the app re-boots from whatever is
+    // on disk, which is why that is the instruction.
+    final BackupResult r;
+    try {
+      r = await Backup.restore(file);
+      if (r.ok && mounted) {
+        // The database object was swapped underneath us — rebuild all app state.
+        await context.read<AppState>().boot();
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        showSnack(context, 'The restore did not finish cleanly. Close '
+            '${AppConfig.appName} and open it again to see what is there.',
+            error: true);
+      }
+      return;
     }
     if (!mounted) return;
     setState(() => _busy = false);
