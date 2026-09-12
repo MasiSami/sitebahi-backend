@@ -21,10 +21,10 @@
  *                          money moves, so it can be run before the first sale.
  *
  * The first two are free and need nothing but a Gmail account. The rest need a
- * payment gateway account — PhonePe or Razorpay, see the gateway section — and
- * they are what remove the human from the middle of a sale. Without them the app
- * still sells: the buyer types a UTR and the owner sends back an activation code,
- * exactly as before. Nothing here is required for the app to work.
+ * payment gateway account — Cashfree, PhonePe or Razorpay, see the gateway
+ * section — and they are what remove the human from the middle of a sale. Without
+ * them the app still sells: the buyer types a UTR and the owner sends back an
+ * activation code, exactly as before. Nothing here is required for the app to work.
  *
  * See docs/OWNER-BACKEND.md for the click-by-click deploy.
  *
@@ -79,7 +79,27 @@
 //                        399900 (₹3,999) — set it here if you change the price
 //                        in the app so the two cannot drift apart.
 //
-// --- the gateway: fill in ONE of these three sets --------------------------
+// --- the gateway: fill in ONE of these four sets ---------------------------
+//
+// Cashfree. This is the one SITEBAHI is set up for: it onboards a sole
+// proprietor on a PAN and a bank account, without a registered company.
+// Cashfree dashboard > Developers > API Keys:
+//
+//   CASHFREE_APP_ID          the "App ID" / client id
+//   CASHFREE_SECRET_KEY      the "Secret Key" beside it. Shown once — copy it then.
+//   CASHFREE_ENV             optional, 'live' (default) or 'test'. 'test' points at
+//                            sandbox.cashfree.com, so test keys can be proved with
+//                            ?action=paycheck before any real money moves.
+//   CASHFREE_BASE            optional override of the whole API base, for the day
+//                            Cashfree moves it. Defaults are in _cfBase.
+//   CASHFREE_API_VERSION     optional, defaults to 2023-08-01 (see _cfHeaders).
+//   CASHFREE_FALLBACK_PHONE  optional. Cashfree makes customer_phone mandatory on
+//                            a payment link and this app's checkout does not ask
+//                            for one, so a placeholder goes in that field. It is
+//                            never messaged — link_notify and auto reminders are
+//                            both off — and the payer's real name and email do go
+//                            through, so nothing is lost except a field in your own
+//                            dashboard. Defaults to 9999999999.
 //
 // PhonePe, current dashboard ("PG Checkout v2" / API keys with a client id).
 // This is the set most new PhonePe merchants are given. Business dashboard >
@@ -791,13 +811,20 @@ function _tag37(message, secret) {
 /**
  * Which gateway this script is configured for, or null for none.
  *
- * PhonePe wins when both are filled in, because that is the one the owner asked
- * for; Razorpay stays supported so an account already set up keeps working. The
- * two PhonePe generations are told apart by which credentials exist rather than
- * by a setting, so the owner pastes whatever their dashboard showed them and this
- * script works out the rest.
+ * Cashfree wins when more than one set is filled in, because that is the account
+ * SITEBAHI is set up on. PhonePe and Razorpay stay supported so an account
+ * already working keeps working. The two PhonePe generations are told apart by
+ * which credentials exist rather than by a setting, so the owner pastes whatever
+ * their dashboard showed them and this script works out the rest.
  */
 function _gwKeys() {
+  var cfId = (_prop('CASHFREE_APP_ID') || '').trim();
+  var cfSecret = (_prop('CASHFREE_SECRET_KEY') || '').trim();
+  // Both or neither, here and below. An id with no secret cannot authenticate
+  // anything, and answering 'no-gateway' sends the payer to the UPI path that
+  // does work rather than to an error.
+  if (cfId && cfSecret) return { provider: 'cashfree', id: cfId, secret: cfSecret };
+
   var ppId = (_prop('PHONEPE_CLIENT_ID') || '').trim();
   var ppSecret = (_prop('PHONEPE_CLIENT_SECRET') || '').trim();
   if (ppId && ppSecret) {
@@ -834,10 +861,11 @@ function _gwKeys() {
 
 /** See the note on attempt numbers in _payLink for what this decides. */
 function _gwReusable(keys) {
-  return keys.provider === 'razorpay';
+  return keys.provider === 'razorpay' || keys.provider === 'cashfree';
 }
 
 function _gwCreateLink(keys, opts) {
+  if (keys.provider === 'cashfree') return _cfCreate(keys, opts);
   if (keys.provider === 'phonepe') {
     return keys.api === 'v2' ? _pp2Create(keys, opts) : _pp1Create(keys, opts);
   }
@@ -845,8 +873,244 @@ function _gwCreateLink(keys, opts) {
 }
 
 function _gwFindLink(keys, ref, tries) {
+  if (keys.provider === 'cashfree') return _cfFind(keys, ref);
   if (keys.provider === 'phonepe') return _ppFind(keys, ref, tries);
   return _rzpFind(keys, ref);
+}
+
+// ---------------------------------------------------------------------------
+// Cashfree — the Payment Links API. This is the account SITEBAHI runs on.
+//
+// WHY LINKS AND NOT ORDERS. Cashfree's Orders API hands back a
+// `payment_session_id` that only its own checkout SDK can open, which would mean
+// shipping that SDK in the app and keeping it current on three platforms. A
+// payment link is a plain https page: the app opens it in the browser, the payer
+// finishes on Cashfree's own domain, and the app learns the outcome by asking
+// this script — the same shape the Razorpay path already had.
+//
+// TWO THINGS ARE DIFFERENT FROM RAZORPAY and both are handled here so that
+// nothing above the seam has to know:
+//
+//   * Cashfree talks RUPEES. `link_amount` is 3999, not 399900, and
+//     `link_amount_paid` comes back the same way. Everything above this line
+//     counts in paise, so both are converted at the boundary — see _cfPaise.
+//   * Cashfree makes `customer_phone` mandatory on a link, and this app's
+//     checkout asks for a name and an email but not a phone. See _cfPhone: a
+//     placeholder goes in the field, notifications are switched off so nothing is
+//     ever sent to it, and the real name and email do go through.
+// ---------------------------------------------------------------------------
+
+/** The API base. Overridable, because a moved URL should be a paste, not an edit. */
+function _cfBase() {
+  var over = (_prop('CASHFREE_BASE') || '').trim();
+  if (over) return over.replace(/\/+$/, '');
+  var test = (_prop('CASHFREE_ENV') || 'live').trim().toLowerCase() === 'test';
+  return test ? 'https://sandbox.cashfree.com/pg' : 'https://api.cashfree.com/pg';
+}
+
+/**
+ * Cashfree authenticates on two headers rather than Basic auth, and pins the
+ * request to a dated API version. The version is a property because Cashfree
+ * retires old ones on notice: when that happens the fix is one paste.
+ */
+function _cfHeaders(keys) {
+  return {
+    'x-client-id': keys.id,
+    'x-client-secret': keys.secret,
+    'x-api-version': (_prop('CASHFREE_API_VERSION') || '2023-08-01').trim(),
+  };
+}
+
+/** Where Cashfree sends the payer's browser afterwards. See the note on _doneScreen. */
+function _cfReturn() {
+  var self = ScriptApp.getService().getUrl() || '';
+  return self ? self + '?action=done' : 'https://www.cashfree.com/';
+}
+
+/**
+ * The link's own id, derived from the app's reference so it can be found again.
+ *
+ * Deterministic on purpose: Cashfree can hand a link back (_gwReusable), and the
+ * only way to ask for it is by this id. Cashfree accepts letters, digits, `-` and
+ * `_` up to 50 characters; the app's reference is a row id, so stripping to
+ * letters and digits changes nothing about how unique it is.
+ */
+function _cfLinkId(ref) {
+  return 'SB' + String(ref).replace(/[^A-Za-z0-9]/g, '').substring(0, 40);
+}
+
+/** Rupees, as Cashfree wants them, from paise. */
+function _cfRupees(paise) {
+  return Number((Number(paise || 0) / 100).toFixed(2));
+}
+
+/** Paise, as everything above the seam wants them, from Cashfree's rupees. */
+function _cfPaise(rupees) {
+  return Math.round(Number(rupees || 0) * 100);
+}
+
+/**
+ * A phone number for a field Cashfree insists on and this app does not collect.
+ *
+ * The app's checkout asks for a name and an email because those go on the
+ * receipt. It has never asked for a phone, and adding a mandatory one to get past
+ * a validation rule would be a worse app. So: use what the app sent if it ever
+ * starts sending one, otherwise a placeholder the owner can set.
+ *
+ * This is safe because the link is created with SMS, email and auto-reminders all
+ * off, so Cashfree never sends anything to this number. It shows in the owner's
+ * own dashboard beside the payer's real name and email, and nowhere else.
+ */
+function _cfPhone(opts) {
+  var given = String((opts && opts.phone) || '').replace(/\D/g, '');
+  if (given.length > 10) given = given.substring(given.length - 10);
+  if (/^[6-9][0-9]{9}$/.test(given)) return given;
+  var fallback = (_prop('CASHFREE_FALLBACK_PHONE') || '').replace(/\D/g, '');
+  if (/^[6-9][0-9]{9}$/.test(fallback)) return fallback;
+  return '9999999999';
+}
+
+/**
+ * Creates the hosted page. Returns `{short_url, id}`, or `{error}`.
+ *
+ * No `link_expiry_time` is sent, for the same reason `_rzpCreate` sends no
+ * `expire_by`: Cashfree refuses a second link carrying a `link_id` it has already
+ * seen, and the link id IS derived from the app's payment row — so a link that
+ * expired could never be replaced and the purchase would be stuck for good. A
+ * link left open costs nothing and can be cancelled from the dashboard.
+ */
+function _cfCreate(keys, opts) {
+  var payload = {
+    link_id: _cfLinkId(opts.ref),
+    link_amount: _cfRupees(opts.paise),
+    link_currency: 'INR',
+    link_purpose: 'SITEBAHI Pro - ' + opts.months + ' month' + (opts.months === 1 ? '' : 's'),
+    customer_details: {
+      customer_phone: _cfPhone(opts),
+    },
+    // No part payments. The status query treats anything short of PAID as unpaid,
+    // and refusing the money outright is kinder than taking half and granting
+    // nothing.
+    link_partial_payments: false,
+    // Off, and load-bearing: it is what makes the placeholder in _cfPhone safe.
+    link_notify: { send_sms: false, send_email: false },
+    link_auto_reminders: false,
+    link_meta: { return_url: _cfReturn() },
+    // Cashfree carries these back on the link and shows them in the dashboard.
+    // Nothing here that the owner's own sheet does not already hold.
+    link_notes: {
+      account: String(opts.account || '').substring(0, 200),
+      months: String(opts.months),
+      coupon: String(opts.coupon || ''),
+      ref: String(opts.ref || '').substring(0, 200),
+    },
+  };
+  if (opts.name) payload.customer_details.customer_name = String(opts.name).substring(0, 100);
+  if (opts.email) payload.customer_details.customer_email = String(opts.email).substring(0, 100);
+
+  var res = UrlFetchApp.fetch(_cfBase() + '/links', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: _cfHeaders(keys),
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true, // so a 400 can be read and explained, not thrown
+  });
+  var body = {};
+  try { body = JSON.parse(res.getContentText()) || {}; } catch (ignored) { body = {}; }
+
+  if (res.getResponseCode() >= 300) {
+    var why = _cfWhy(body, res.getResponseCode(), 'create');
+    // The one failure with a specific cure: this reference already has a page.
+    // Cashfree answers 409 for it, and says so in the message either way.
+    if (res.getResponseCode() === 409 || /already exists|duplicate/i.test(why)) {
+      return { error: 'ref-used', duplicate: true };
+    }
+    return { error: why };
+  }
+  if (!body.link_url) return { error: 'gateway-gave-no-page' };
+  return { short_url: String(body.link_url), id: String(body.link_id || payload.link_id) };
+}
+
+/**
+ * The link for one reference, flattened into this script's shape, or null.
+ *
+ * `link_status` is Cashfree's word and the mapping is argued here rather than at
+ * the call site. PARTIALLY_PAID deliberately becomes `created`: the money is not
+ * all there, so the purchase is not paid, and _payLink will happily hand the same
+ * page back so the rest can be paid.
+ *
+ * The payment id costs a second request and is worth it. For Cashfree a refund is
+ * raised against the ORDER id, not a payment id, so that is what goes in the
+ * sheet — it is the number that ties a refund months later to this purchase.
+ */
+function _cfFind(keys, ref) {
+  var linkId = _cfLinkId(ref);
+  var res = UrlFetchApp.fetch(_cfBase() + '/links/' + encodeURIComponent(linkId), {
+    method: 'get',
+    headers: _cfHeaders(keys),
+    muteHttpExceptions: true,
+  });
+  // 404 is the normal answer for "not created yet", not a fault.
+  if (res.getResponseCode() >= 300) return null;
+  var body;
+  try { body = JSON.parse(res.getContentText()); } catch (ignored) { return null; }
+  if (!body || !body.link_id) return null;
+
+  var raw = String(body.link_status || '').toUpperCase();
+  var status = raw === 'PAID' ? 'paid'
+    : raw === 'CANCELLED' ? 'cancelled'
+    : raw === 'EXPIRED' ? 'expired'
+    : 'created';
+
+  var out = {
+    status: status,
+    short_url: String(body.link_url || ''),
+    id: String(body.link_id),
+    amount_paid: _cfPaise(body.link_amount_paid),
+    payments: [],
+    attempt: 0,
+  };
+  if (status === 'paid') {
+    var orderId = _cfPaidOrderId(keys, linkId);
+    if (orderId) out.payments = [{ status: 'captured', payment_id: orderId }];
+  }
+  return out;
+}
+
+/** The id of the order that paid this link, or ''. */
+function _cfPaidOrderId(keys, linkId) {
+  var res = UrlFetchApp.fetch(
+    _cfBase() + '/links/' + encodeURIComponent(linkId) + '/orders',
+    { method: 'get', headers: _cfHeaders(keys), muteHttpExceptions: true },
+  );
+  if (res.getResponseCode() >= 300) return '';
+  var list;
+  try { list = JSON.parse(res.getContentText()); } catch (ignored) { return ''; }
+  if (!list || !list.length) return '';
+  for (var i = 0; i < list.length; i++) {
+    var o = list[i] || {};
+    if (String(o.order_status || '').toUpperCase() === 'PAID') {
+      return String(o.order_id || o.cf_order_id || '');
+    }
+  }
+  return '';
+}
+
+/**
+ * A sentence about why Cashfree said no.
+ *
+ * As narrow as _ppWhy and for the same reason: `code`, `type` and `message` are
+ * about the request and are safe, anything else in the body could be an echo of
+ * the credentials, and this string ends up in a toast on a stranger's phone.
+ */
+function _cfWhy(body, httpCode, stage) {
+  var b = body || {};
+  var bits = [];
+  if (b.code) bits.push(String(b.code));
+  if (b.type && String(b.type) !== String(b.code)) bits.push(String(b.type));
+  if (b.message && String(b.message) !== String(b.code)) bits.push(String(b.message));
+  if (!bits.length) return 'gateway-' + stage + '-' + httpCode;
+  return bits.join(': ').substring(0, 200);
 }
 
 // ---------------------------------------------------------------------------
@@ -1671,8 +1935,8 @@ function _payCheck() {
     return _json({
       ok: false,
       error: 'no-gateway',
-      detail: 'No gateway credentials are set. Add PHONEPE_CLIENT_ID and '
-        + 'PHONEPE_CLIENT_SECRET (or the salt-key set, or the Razorpay pair) in '
+      detail: 'No gateway credentials are set. Add CASHFREE_APP_ID and '
+        + 'CASHFREE_SECRET_KEY (or a PhonePe set, or the Razorpay pair) in '
         + 'Project Settings > Script Properties.',
     });
   }
@@ -1683,6 +1947,13 @@ function _payCheck() {
     api: keys.api || 'v1',
     signing: _prop('SHARED_SECRET') ? 'set' : 'MISSING',
   };
+  if (keys.provider === 'cashfree') {
+    out.env = (_prop('CASHFREE_ENV') || 'live').trim().toLowerCase();
+    out.base = _cfBase();
+    // Worth showing for the same reason as PhonePe's: this is empty exactly when
+    // the script has never been deployed as a web app.
+    out.returnUrl = _cfReturn();
+  }
   if (keys.provider === 'phonepe') {
     out.env = (_prop('PHONEPE_ENV') || 'live').trim().toLowerCase();
     // Worth showing: PhonePe rejects a create whose redirectUrl is empty, and this
@@ -1699,6 +1970,31 @@ function _payCheck() {
   }
 
   try {
+    if (keys.provider === 'cashfree') {
+      out.appId = keys.id.substring(0, 8) + '…';
+      // Ask about a link that cannot exist. A 404 is the RIGHT answer: it means
+      // Cashfree accepted the credentials and then honestly said the link is not
+      // there. A 401 or 403 is the credentials being refused, which is the whole
+      // question this endpoint exists to answer.
+      var probe = UrlFetchApp.fetch(
+        _cfBase() + '/links/' + _cfLinkId('paycheck0000000000000000000000000000'),
+        { method: 'get', headers: _cfHeaders(keys), muteHttpExceptions: true },
+      );
+      var code = probe.getResponseCode();
+      if (code === 401 || code === 403) {
+        out.auth = 'refused-' + code;
+        out.error = 'Cashfree refused these keys.';
+        out.detail = 'Check CASHFREE_APP_ID and CASHFREE_SECRET_KEY, and that '
+          + 'CASHFREE_ENV is "test" for sandbox keys and "live" for production '
+          + 'ones — the two sets are not interchangeable.';
+        return _json(out);
+      }
+      out.auth = 'ok';
+      out.probe = code === 404 ? 'no-such-link (expected)' : 'answered-' + code;
+      out.ok = true;
+      return _json(out);
+    }
+
     if (keys.provider === 'phonepe' && keys.api === 'v2') {
       out.clientId = keys.clientId.substring(0, 6) + '…';
       var tok = _pp2Token(keys);

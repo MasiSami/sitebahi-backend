@@ -65,7 +65,9 @@ class EventUpload {
 
   /// The endpoint, or empty. Kept here rather than read from [AppConfig] at every
   /// call site so that a test can point it somewhere else.
-  static String url = AppConfig.eventsUrl;
+  static String url = AppConfig.backendUrl.isNotEmpty
+      ? AppConfig.backendUrl
+      : AppConfig.eventsUrl;
 
   /// Installs the sink and drains whatever has been waiting. Called once from
   /// `main`, before the first frame; it must not be able to delay start-up, so

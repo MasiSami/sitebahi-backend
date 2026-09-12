@@ -23,6 +23,7 @@ import '../features/alerts/alerts_page.dart';
 import '../features/auth/app_lock.dart';
 import '../features/auth/auth_page.dart';
 import '../features/billing/checkout_page.dart';
+import '../features/billing/direct_checkout_page.dart';
 import '../features/billing/plans_page.dart';
 import '../features/calc/calc_history_page.dart';
 import '../features/calc/calculators_page.dart';
@@ -182,6 +183,10 @@ Route<dynamic>? appRouteFor(RouteSettings s) {
       // Checkout cannot be reached without a quote — the price is never
       // recomputed on this screen, it is carried in.
       if (args is! PaymentQuote) return _bad(s, 'payment');
+      // Use direct UPI flow when backend is configured
+      if (AppConfig.hasBackend) {
+        return page<bool>(DirectCheckoutPage(quote: args), fullscreen: true);
+      }
       return page<bool>(CheckoutPage(quote: args), fullscreen: true);
 
     // ---- the rest --------------------------------------------------------

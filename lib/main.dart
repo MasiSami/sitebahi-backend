@@ -14,6 +14,7 @@ import 'app/state.dart';
 import 'services/events_api.dart';
 import 'services/password_reset.dart';
 import 'services/reset_mailer.dart';
+import 'services/backend_api.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +39,9 @@ void main() {
   //
   // Nothing is sent from here either. The object is inert until somebody taps
   // Get code.
-  if (EndpointResetMailer.isConfigured) {
+  if (BackendApi.isConfigured) {
+    ResetMailer.mailer = const EndpointResetMailer();
+  } else if (EndpointResetMailer.isConfigured) {
     ResetMailer.mailer = const EndpointResetMailer();
   }
 

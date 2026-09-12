@@ -76,6 +76,12 @@ class AppConfig {
   // https URL is accepted — these events name people and say what they paid.
   static const eventsUrl = String.fromEnvironment('SITEBAHI_EVENTS_URL', defaultValue: '');
 
+  /// The new PostgreSQL-backed API for direct UPI payments.
+  /// Events, payment confirmations, and admin actions go here.
+  static const backendUrl = String.fromEnvironment('SITEBAHI_BACKEND_URL', defaultValue: '');
+
+  static bool get hasBackend => backendUrl.isNotEmpty && Uri.tryParse(backendUrl)?.isScheme('https') == true;
+
   /// The one secret behind activation codes, coupons, reset codes, and the
   /// signature on an uploaded event. Held here so there is one definition of the
   /// default to compare against; the four users of it keep themselves apart with

@@ -28,7 +28,7 @@ REM Use build_android.bat normally. Use this one when the box is tight, or after
 REM build_android.bat has already gone green on analyze and tests and only the
 REM build step needs retrying.
 REM
-REM   scripts\build_android_lowmem.bat            sideload edition (4 APKs + aab)
+REM   scripts\build_android_lowmem.bat            sideload edition (2 APKs + aab)
 REM   scripts\build_android_lowmem.bat play       Play edition (one aab)
 REM ===========================================================================
 
@@ -54,32 +54,78 @@ echo.
 
 call :read_secrets
 
-if /i "%MODE%"=="play" (
-    call :step "the Play app bundle - store edition, no paid tier" appbundle "%STOREDEF%" || goto :fail
-) else (
-    call :step "the per-ABI APKs"  apk       "--split-per-abi" || goto :fail
-    call :step "the universal APK" apk       ""                || goto :fail
-    call :step "the app bundle"    appbundle ""                || goto :fail
-)
-
-echo  Collecting artefacts...
+REM Worked out before the first build, not after the last one: each artefact is
+REM copied out the moment it exists. A later step that fails then leaves the
+REM earlier ones already collected instead of taking them down with it.
 set "VER=1.0.0"
 for /f "tokens=2 delims=: " %%v in ('findstr /b /c:"version:" pubspec.yaml') do (
     for /f "tokens=1 delims=+" %%w in ("%%v") do set "VER=%%w"
 )
 set "OUT=build\android"
 if not exist "%OUT%" mkdir "%OUT%"
+REM Clear last time's artefacts for this edition first. An APK that survives a
+REM failed build is worse than no APK: it has the right name, the right size and
+REM the wrong code in it.
+if /i "%MODE%"=="play" (
+    if exist "%OUT%\SITEBAHI-%VER%-play.aab" del /q "%OUT%\SITEBAHI-%VER%-play.aab"
+) else (
+    del /q "%OUT%\SITEBAHI-%VER%-arm64.apk" "%OUT%\SITEBAHI-%VER%-armeabi.apk" "%OUT%\SITEBAHI-%VER%.aab" 2>nul
+    REM Editions this script no longer builds - see the comment by the steps.
+    del /q "%OUT%\SITEBAHI-%VER%-x64.apk" "%OUT%\SITEBAHI-%VER%-universal.apk" 2>nul
+)
 set "APKS=build\app\outputs\flutter-apk"
 set "AAB=build\app\outputs\bundle\release\app-release.aab"
 
 if /i "%MODE%"=="play" (
-    if exist "%AAB%" copy /y "%AAB%" "%OUT%\SITEBAHI-%VER%-play.aab" >nul
+    call :step "the Play app bundle - store edition, no paid tier" appbundle "--target-platform android-arm64,android-arm" || goto :fail
+    call :grab "%AAB%" "%OUT%\SITEBAHI-%VER%-play.aab"
 ) else (
-    if exist "%APKS%\app-arm64-v8a-release.apk"   copy /y "%APKS%\app-arm64-v8a-release.apk"   "%OUT%\SITEBAHI-%VER%-arm64.apk" >nul
-    if exist "%APKS%\app-armeabi-v7a-release.apk" copy /y "%APKS%\app-armeabi-v7a-release.apk" "%OUT%\SITEBAHI-%VER%-armeabi.apk" >nul
-    if exist "%APKS%\app-x86_64-release.apk"      copy /y "%APKS%\app-x86_64-release.apk"      "%OUT%\SITEBAHI-%VER%-x64.apk" >nul
-    if exist "%APKS%\app-release.apk"             copy /y "%APKS%\app-release.apk"             "%OUT%\SITEBAHI-%VER%-universal.apk" >nul
-    if exist "%AAB%" copy /y "%AAB%" "%OUT%\SITEBAHI-%VER%.aab" >nul
+    REM THREE STEPS, ONE ABI COMPILING AT A TIME, AND NO x86_64.
+    REM
+    REM Two different out-of-memory failures got us here, both on 2 September 2026.
+    REM
+    REM First, `flutter build apk --split-per-abi` compiles all three ABIs in the
+    REM same invocation, so three gen_snapshot processes each want most of a
+    REM gigabyte at the same moment:
+    REM
+    REM   zone.cc: 96: error: Out of memory.
+    REM   Dart snapshot generator failed with exit code -1073740791
+    REM
+    REM (-1073740791 is 0xC0000409, a Windows fast-fail, not a Dart bug.) So I
+    REM pinned `--target-platform` to one ABI per step. That fixed the snapshots
+    REM and broke something else:
+    REM
+    REM   win32.dart:130:1: Error when reading '...': Insufficient system
+    REM   resources exist to complete the requested service
+    REM   # There is insufficient memory for the Java Runtime Environment to
+    REM   # continue. Native memory allocation (malloc) failed
+    REM
+    REM That is the *kernel* compile, before any snapshot - and `-dAndroidArchs`
+    REM is part of the build-system cache key, so every extra `--target-platform`
+    REM step recompiles the whole Dart kernel from scratch. Five steps meant five
+    REM kernel compiles, each one loading every reachable library including all of
+    REM `win32` (Flutter's dart_plugin_registrant imports the Windows plugins on
+    REM every target, so an Android build parses thousands of Win32 bindings it
+    REM will never run). On a 16 GB commit limit that is the peak that fails.
+    REM
+    REM So: three builds, not five.
+    REM
+    REM   arm64 APK      one kernel, one snapshot. Every Android phone sold since
+    REM                  about 2016 runs this - it is the one to hand someone.
+    REM   armeabi APK    one kernel, one snapshot. Only for genuinely old 32-bit
+    REM                  phones, which a site supervisor may well still be using.
+    REM   app bundle     one kernel, two snapshots. Play needs a bundle.
+    REM
+    REM x86_64 is dropped on purpose. On Android it means an emulator, a Chromebook
+    REM or a handful of tablets - no phone - and it was costing a fifth of the
+    REM build for that. If it is ever wanted:
+    REM   flutter build apk --split-per-abi --target-platform android-x64
+    call :step "the arm64 APK"   apk       "--target-platform android-arm64"            || goto :fail
+    call :grab "%APKS%\app-release.apk"             "%OUT%\SITEBAHI-%VER%-arm64.apk"
+    call :step "the armeabi APK" apk       "--split-per-abi --target-platform android-arm" || goto :fail
+    call :grab "%APKS%\app-armeabi-v7a-release.apk" "%OUT%\SITEBAHI-%VER%-armeabi.apk"
+    call :step "the app bundle"  appbundle "--target-platform android-arm64,android-arm" || goto :fail
+    call :grab "%AAB%"                              "%OUT%\SITEBAHI-%VER%.aab"
 )
 
 echo.
@@ -125,6 +171,22 @@ exit /b 0
 echo  [X] Build failed: %~1
 call :freemem
 exit /b 1
+
+REM ---------------------------------------------------------------------------
+REM :grab <built file> <name to keep it under>
+REM
+REM Loud when the file is not there. A silent `if exist ... copy` once left a
+REM previous build's APK sitting in build\android looking like the current one,
+REM which is the only way this script can lie.
+REM ---------------------------------------------------------------------------
+:grab
+if not exist "%~1" (
+    echo  [X] Built, but %~1 is not where it should be.
+    exit /b 1
+)
+copy /y "%~1" "%~2" >nul
+for %%f in ("%~2") do echo        kept %%~nxf  ^(%%~zf bytes^)
+exit /b 0
 
 :freemem
 for /f %%m in ('powershell -NoProfile -Command "[int]((Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory/1024)"') do echo        free commit: %%m MB

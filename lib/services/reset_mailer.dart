@@ -68,7 +68,9 @@ class EndpointResetMailer implements ResetMailer {
   /// The same endpoint the events and the payment requests go to. One URL, one
   /// script, one deploy: an owner who has already set up event upload gets email
   /// reset with no extra configuration and no rebuild.
-  static String get url => EventUpload.url;
+  static String get url => AppConfig.backendUrl.isNotEmpty
+      ? '${AppConfig.backendUrl}/api/resetmail'
+      : EventUpload.url;
 
   /// `https` only, and for a sharper reason than usual: this request body is
   /// somebody's email address next to a code that unlocks their account. On a
