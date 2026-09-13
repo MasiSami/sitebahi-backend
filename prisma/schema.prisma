@@ -26,7 +26,7 @@ model User {
   subscriptions Subscription[]
   sites         Site[]
   payments      Payment[]
-  coupons       Coupon[]
+  orders        Order[]
   couponRedemptions CouponRedemption[]
   settings      UserSetting[]
   auditLogs     AuditLog[]
@@ -79,7 +79,10 @@ model Subscription {
   @@map(name: "subscriptions")
 }
 
-enum SubscriptionTier { FREE PRO }
+enum SubscriptionTier {
+  FREE
+  PRO
+}
 
 enum PaymentStatus {
   PAYMENT_CREATED
@@ -130,14 +133,20 @@ model Order {
   metadata      Json?
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
-  payments      Payment[]
+  user          User         @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@index([status])
   @@map(name: "orders")
 }
 
-enum OrderStatus { PENDING PAYMENT_RECEIVED PAID CANCELLED REFUNDED }
+enum OrderStatus {
+  PENDING
+  PAYMENT_RECEIVED
+  PAID
+  CANCELLED
+  REFUNDED
+}
 
 model Refund {
   id            String       @id @default(cuid())
@@ -170,7 +179,6 @@ model Coupon {
   expiresAt   DateTime
   createdBy   String?
   createdAt   DateTime @default(now())
-  createdByUser User?  @relation("CouponCreator", fields: [createdBy], references: [id])
   redemptions CouponRedemption[]
 
   @@map(name: "coupons")
@@ -251,12 +259,18 @@ model DayEntry {
   deletedAt    DateTime?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
+  siteDay      SiteDay       @relation(fields: [siteDayId], references: [id])
 
   @@index([siteDayId])
   @@map(name: "day_entries")
 }
 
-enum EntryKind { LABOUR MATERIAL MACHINERY OTHER }
+enum EntryKind {
+  LABOUR
+  MATERIAL
+  MACHINERY
+  OTHER
+}
 
 model Labour {
   id          String      @id @default(cuid())
@@ -266,6 +280,7 @@ model Labour {
   deletedAt   DateTime?
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
+  site        Site?       @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "labour")
@@ -281,6 +296,7 @@ model Material {
   deletedAt   DateTime?
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
+  site        Site?       @relation(fields: [siteId], references: [id])
   inventoryTxns InventoryTxn[]
 
   @@index([siteId])
@@ -292,6 +308,7 @@ model InventoryTxn {
   materialId String
   qty        Int
   createdAt  DateTime @default(now())
+  material   Material @relation(fields: [materialId], references: [id])
 
   @@index([materialId])
   @@map(name: "inventory_txns")
@@ -305,6 +322,7 @@ model Machinery {
   deletedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+  site      Site?     @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "machinery")
@@ -319,6 +337,7 @@ model Document {
   deletedAt  DateTime?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+  site       Site?    @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "documents")
@@ -333,6 +352,7 @@ model Alert {
   deletedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  site     Site?    @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@index([read])
@@ -346,6 +366,7 @@ model CalcHistory {
   date     DateTime
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  site     Site?    @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "calc_history")
@@ -361,6 +382,7 @@ model WorkItem {
   deletedAt   DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  site        Site     @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "work_items")
@@ -372,9 +394,24 @@ model Measurement {
   json      Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  site      Site     @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "measurements")
+}
+
+model RaBill {
+  id          String   @id @default(cuid())
+  siteId      String
+  billNumber  String
+  amountPaise Int
+  date        DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  site        Site     @relation(fields: [siteId], references: [id])
+
+  @@index([siteId])
+  @@map(name: "ra_bills")
 }
 
 model Issue {
@@ -387,22 +424,34 @@ model Issue {
   deletedAt DateTime?
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
+  site     Site?       @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "issues")
 }
 
-enum IssuePriority { LOW MEDIUM HIGH }
-enum IssueStatus { OPEN IN_PROGRESS RESOLVED CLOSED }
+enum IssuePriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum IssueStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
 
 model WorkRate {
-  id       String   @id @default(cuid())
-  siteId   String
-  name     String
+  id        String   @id @default(cuid())
+  siteId    String
+  name      String
   ratePaise Int
   deletedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  site      Site     @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "work_rates")
@@ -417,6 +466,7 @@ model UserSetting {
   value   String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  user    User     @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@index([userId, key])
@@ -439,19 +489,3 @@ model AuditLog {
   @@index([action])
   @@map(name: "audit_logs")
 }
-
-// ─── VIEWS ────────────────────────────────────────────────────────────────────
-
-view SiteTotals as (
-  select
-    s.id,
-    s.name,
-    s.projectValuePaise,
-    coalesce(sum(d.totalPaise), 0) as totalPaise,
-    coalesce(sum(d.expensePaise), 0) as expensePaise,
-    (select count(*) from users u join sites s2 on s2.userId = u.id where s2.deletedAt is null) as activeSiteCount
-  from sites s
-  left join site_days d on d.siteId = s.id and d.deletedAt is null
-  where s.deletedAt is null
-  group by s.id
-)
