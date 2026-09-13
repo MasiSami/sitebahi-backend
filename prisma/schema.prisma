@@ -1,0 +1,457 @@
+// SITEBAHI Backend Schema - PostgreSQL
+// Generated with: npx prisma init --datasource-provider postgresql
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── USERS & AUTH ─────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  password     String?  // null = OTP-only account
+  salt         String?  @default(cuid())
+  name         String
+  phone        String?
+  isAdmin      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  subscriptions Subscription[]
+  sites         Site[]
+  payments      Payment[]
+  coupons       Coupon[]
+  couponRedemptions CouponRedemption[]
+  settings      UserSetting[]
+  auditLogs     AuditLog[]
+  sessions      Session[]
+
+  @@map(name: "users")
+}
+
+model Session {
+  id          String   @id @default(cuid())
+  userId      String
+  refreshToken String  @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map(name: "sessions")
+}
+
+model OtpToken {
+  id        String   @id @default(cuid())
+  email     String
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([email])
+  @@index([code])
+  @@map(name: "otp_tokens")
+}
+
+// ─── SUBSCRIPTIONS & PAYMENTS ─────────────────────────────────────────────────
+
+model Subscription {
+  id          String         @id @default(cuid())
+  userId      String
+  tier        SubscriptionTier
+  startDate   DateTime       @default(now())
+  endDate     DateTime
+  paymentId   String?
+  isActive    Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  user        User           @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([isActive])
+  @@map(name: "subscriptions")
+}
+
+enum SubscriptionTier { FREE PRO }
+
+enum PaymentStatus {
+  PAYMENT_CREATED
+  PENDING_VERIFICATION
+  PAID
+  REJECTED
+  CANCELLED
+  REFUND_PENDING
+  REFUNDED
+}
+
+model Payment {
+  id              String         @id @default(cuid())
+  userId          String
+  referenceId     String         @unique
+  amountPaise     Int
+  currency        String         @default("INR")
+  gateway         String         // direct_upi | cashfree | razorpay
+  gatewayId       String?
+  status          PaymentStatus  @default(PAYMENT_CREATED)
+  idempotencyKey  String?        @unique
+  confirmedAt     DateTime?
+  verifiedAt      DateTime?
+  rejectedAt      DateTime?
+  approvedBy      String?
+  rejectedBy      String?
+  rejectionReason String?
+  metadata        Json?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  user            User           @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([referenceId])
+  @@map(name: "payments")
+}
+
+model Order {
+  id            String       @id @default(cuid())
+  userId        String
+  planId        String
+  planName      String
+  amountPaise   Int
+  currency      String       @default("INR")
+  referenceId   String       @unique
+  status        OrderStatus  @default(PENDING)
+  metadata      Json?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  payments      Payment[]
+
+  @@index([userId])
+  @@index([status])
+  @@map(name: "orders")
+}
+
+enum OrderStatus { PENDING PAYMENT_RECEIVED PAID CANCELLED REFUNDED }
+
+model Refund {
+  id            String       @id @default(cuid())
+  paymentId     String
+  userId        String
+  amountPaise   Int
+  status        RefundStatus @default(NOT_REQUESTED)
+  reason        String?
+  processedBy   String?
+  processedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([paymentId])
+  @@map(name: "refunds")
+}
+
+enum RefundStatus {
+  NOT_REQUESTED
+  REQUESTED
+  APPROVED
+  PROCESSED
+  REFUNDED
+}
+
+model Coupon {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  percent     Int
+  expiresAt   DateTime
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  createdByUser User?  @relation("CouponCreator", fields: [createdBy], references: [id])
+  redemptions CouponRedemption[]
+
+  @@map(name: "coupons")
+}
+
+model CouponRedemption {
+  id         String   @id @default(cuid())
+  couponId   String
+  userId     String
+  paymentId  String?
+  redeemedAt DateTime @default(now())
+  coupon     Coupon   @relation(fields: [couponId], references: [id])
+  user       User     @relation(fields: [userId], references: [id])
+
+  @@index([couponId])
+  @@index([userId])
+  @@map(name: "coupon_redemptions")
+}
+
+// ─── SITES (USER DATA) ────────────────────────────────────────────────────────
+
+model Site {
+  id               String       @id @default(cuid())
+  userId           String
+  name             String
+  address          String?
+  projectValuePaise Int
+  deletedAt        DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  user             User         @relation(fields: [userId], references: [id])
+  days             SiteDay[]
+  labour           Labour[]
+  materials        Material[]
+  machinery        Machinery[]
+  documents        Document[]
+  alerts           Alert[]
+  calcHistory      CalcHistory[]
+  workItems        WorkItem[]
+  measurements     Measurement[]
+  raBills          RaBill[]
+  issues           Issue[]
+  workRates        WorkRate[]
+
+  @@index([userId])
+  @@index([deletedAt])
+  @@map(name: "sites")
+}
+
+model SiteDay {
+  id           String       @id @default(cuid())
+  siteId       String
+  date         DateTime
+  totalPaise   Int          @default(0)
+  expensePaise Int          @default(0)
+  deletedAt    DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  site         Site         @relation(fields: [siteId], references: [id])
+  entries      DayEntry[]
+
+  @@index([siteId])
+  @@index([date])
+  @@map(name: "site_days")
+}
+
+model DayEntry {
+  id           String        @id @default(cuid())
+  siteDayId    String
+  siteId       String
+  kind         EntryKind
+  category     String
+  amountPaise  Int
+  people       Int?
+  labourId     String?
+  materialId   String?
+  machineryId  String?
+  deletedAt    DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([siteDayId])
+  @@map(name: "day_entries")
+}
+
+enum EntryKind { LABOUR MATERIAL MACHINERY OTHER }
+
+model Labour {
+  id          String      @id @default(cuid())
+  siteId      String?
+  name        String
+  ratePaise   Int
+  deletedAt   DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([siteId])
+  @@map(name: "labour")
+}
+
+model Material {
+  id          String      @id @default(cuid())
+  siteId      String?
+  name        String
+  unit        String
+  ratePaise   Int
+  stockQty    Int         @default(0)
+  deletedAt   DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  inventoryTxns InventoryTxn[]
+
+  @@index([siteId])
+  @@map(name: "materials")
+}
+
+model InventoryTxn {
+  id         String   @id @default(cuid())
+  materialId String
+  qty        Int
+  createdAt  DateTime @default(now())
+
+  @@index([materialId])
+  @@map(name: "inventory_txns")
+}
+
+model Machinery {
+  id        String    @id @default(cuid())
+  siteId    String?
+  name      String
+  ratePaise Int
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([siteId])
+  @@map(name: "machinery")
+}
+
+model Document {
+  id         String   @id @default(cuid())
+  siteId     String?
+  filePath   String
+  fileName   String
+  fileSize   Int?
+  deletedAt  DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([siteId])
+  @@map(name: "documents")
+}
+
+model Alert {
+  id       String   @id @default(cuid())
+  siteId   String?
+  title    String
+  body     String
+  read     Boolean  @default(false)
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId])
+  @@index([read])
+  @@map(name: "alerts")
+}
+
+model CalcHistory {
+  id       String   @id @default(cuid())
+  siteId   String?
+  json     Json
+  date     DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId])
+  @@map(name: "calc_history")
+}
+
+model WorkItem {
+  id          String   @id @default(cuid())
+  siteId      String
+  name        String
+  quantity    Int
+  ratePaise   Int
+  amountPaise Int
+  deletedAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([siteId])
+  @@map(name: "work_items")
+}
+
+model Measurement {
+  id        String   @id @default(cuid())
+  siteId    String
+  json      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId])
+  @@map(name: "measurements")
+}
+
+model Issue {
+  id       String      @id @default(cuid())
+  siteId   String?
+  title    String
+  body     String?
+  priority IssuePriority
+  status   IssueStatus
+  deletedAt DateTime?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@index([siteId])
+  @@map(name: "issues")
+}
+
+enum IssuePriority { LOW MEDIUM HIGH }
+enum IssueStatus { OPEN IN_PROGRESS RESOLVED CLOSED }
+
+model WorkRate {
+  id       String   @id @default(cuid())
+  siteId   String
+  name     String
+  ratePaise Int
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId])
+  @@map(name: "work_rates")
+}
+
+// ─── ADMIN & SETTINGS ─────────────────────────────────────────────────────────
+
+model UserSetting {
+  id      String   @id @default(cuid())
+  userId  String
+  key     String
+  value   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([userId, key])
+  @@map(name: "user_settings")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  detail    String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([action])
+  @@map(name: "audit_logs")
+}
+
+// ─── VIEWS ────────────────────────────────────────────────────────────────────
+
+view SiteTotals as (
+  select
+    s.id,
+    s.name,
+    s.projectValuePaise,
+    coalesce(sum(d.totalPaise), 0) as totalPaise,
+    coalesce(sum(d.expensePaise), 0) as expensePaise,
+    (select count(*) from users u join sites s2 on s2.userId = u.id where s2.deletedAt is null) as activeSiteCount
+  from sites s
+  left join site_days d on d.siteId = s.id and d.deletedAt is null
+  where s.deletedAt is null
+  group by s.id
+)
