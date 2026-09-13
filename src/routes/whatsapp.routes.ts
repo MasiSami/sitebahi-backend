@@ -1,6 +1,6 @@
 import express from 'express';
 import { prisma } from '../lib/db';
-import { approvePayment, rejectPayment } from './payment.service';
+import { approvePayment, rejectPayment } from '../services/payment.service';
 
 const router = express.Router();
 
