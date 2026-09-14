@@ -1,6 +1,6 @@
 import { prisma } from '../lib/db';
 import { v4 as uuidv4 } from 'uuid';
-import { sendPaymentVerificationNotification, sendPaymentApprovedNotification } from './whatsapp.service';
+import { sendPaymentVerificationNotification } from './telegram.service';
 
 export interface CreateOrderInput {
   userId: string;

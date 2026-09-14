@@ -27,6 +27,7 @@ import eventsRoutes from './routes/events.routes';
 import resetmailRoutes from './routes/resetmail.routes';
 import payRoutes from './routes/pay.routes';
 import whatsappRoutes from './routes/whatsapp.routes';
+import telegramRoutes from './routes/telegram.routes';
 
 app.use('/api/auth', authRoutes);
 app.use('/api/payments', paymentRoutes);
@@ -35,6 +36,7 @@ app.use('/api/events', eventsRoutes);
 app.use('/api/resetmail', resetmailRoutes);
 app.use('/api/pay', payRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/telegram', telegramRoutes);
 
 // Health check
 app.get('/health', async (req, res) => {

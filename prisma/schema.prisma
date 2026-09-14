@@ -26,6 +26,7 @@ model User {
   subscriptions Subscription[]
   sites         Site[]
   payments      Payment[]
+  coupons       Coupon[]   @relation("UserCoupons")
   orders        Order[]
   couponRedemptions CouponRedemption[]
   settings      UserSetting[]
@@ -111,9 +112,11 @@ model Payment {
   rejectedBy      String?
   rejectionReason String?
   metadata        Json?
+  orderId         String?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
   user            User           @relation(fields: [userId], references: [id])
+  order           Order?         @relation(fields: [orderId], references: [id])
 
   @@index([userId])
   @@index([status])
@@ -134,6 +137,7 @@ model Order {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
   user          User         @relation(fields: [userId], references: [id])
+  payments      Payment[]
 
   @@index([userId])
   @@index([status])
@@ -180,6 +184,7 @@ model Coupon {
   createdBy   String?
   createdAt   DateTime @default(now())
   redemptions CouponRedemption[]
+  user          User?      @relation("UserCoupons", fields: [createdBy], references: [id])
 
   @@map(name: "coupons")
 }
@@ -424,7 +429,7 @@ model Issue {
   deletedAt DateTime?
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
-  site     Site?       @relation(fields: [siteId], references: [id])
+  site     Site?      @relation(fields: [siteId], references: [id])
 
   @@index([siteId])
   @@map(name: "issues")
@@ -435,7 +440,6 @@ enum IssuePriority {
   MEDIUM
   HIGH
 }
-
 enum IssueStatus {
   OPEN
   IN_PROGRESS
@@ -444,9 +448,9 @@ enum IssueStatus {
 }
 
 model WorkRate {
-  id        String   @id @default(cuid())
-  siteId    String
-  name      String
+  id       String   @id @default(cuid())
+  siteId   String
+  name     String
   ratePaise Int
   deletedAt DateTime?
   createdAt DateTime @default(now())
