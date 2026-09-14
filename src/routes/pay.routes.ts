@@ -2,10 +2,13 @@ import express from 'express';
 import { prisma } from '../lib/db';
 import Razorpay from 'razorpay';
 
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID!,
-  key_secret: process.env.RAZORPAY_KEY_SECRET!,
-});
+let razorpay: any = null;
+if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+  razorpay = new Razorpay({
+    key_id: process.env.RAZORPAY_KEY_ID,
+    key_secret: process.env.RAZORPAY_KEY_SECRET,
+  });
+}
 
 const router = express.Router();
 
@@ -59,7 +62,7 @@ router.post('/link', async (req, res) => {
         amountPaise: paise,
         gateway: 'razorpay',
         gatewayId: order.id,
-        status: 'PENDING',
+        status: 'PENDING_VERIFICATION',
         metadata: { months, email, name },
       },
     });

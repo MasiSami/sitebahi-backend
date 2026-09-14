@@ -2,7 +2,8 @@ import express from 'express';
 import { prisma } from '../lib/db';
 import { Resend } from 'resend';
 
-const resend = new Resend(process.env.RESEND_API_KEY || '');
+const resendKey = process.env.RESEND_API_KEY || '';
+const resend = resendKey ? new Resend(resendKey) : null;
 const router = express.Router();
 
 // Rate limiting storage (in-memory, use Redis in production)
@@ -42,20 +43,22 @@ router.post('/', async (req, res) => {
 
     // Send email
     try {
-      await resend.emails.send({
-        from: process.env.EMAIL_FROM || 'SITEBAHI <no-reply@sitebahi.app>',
-        to: [email],
-        subject: 'SITEBAHI Password Reset Code',
-        html: `
-          <div style="font-family: system-ui, sans-serif; max-width: 480px; margin: 0 auto;">
-            <h2 style="color: #2563eb;">SITEBAHI Password Reset</h2>
-            <p>Your verification code is:</p>
-            <h1 style="font-size: 42px; letter-spacing: 12px; color: #1e293b; margin: 24px 0;">${code}</h1>
-            <p style="color: #64748b;">This code expires in 10 minutes.</p>
-            <p style="color: #64748b; font-size: 14px;">If you didn't request this, ignore this email.</p>
-          </div>
-        `,
-      });
+      if (resend) {
+        await resend.emails.send({
+          from: process.env.EMAIL_FROM || 'SITEBAHI <no-reply@sitebahi.app>',
+          to: [email],
+          subject: 'SITEBAHI Password Reset Code',
+          html: `
+            <div style="font-family: system-ui, sans-serif; max-width: 480px; margin: 0 auto;">
+              <h2 style="color: #2563eb;">SITEBAHI Password Reset</h2>
+              <p>Your verification code is:</p>
+              <h1 style="font-size: 42px; letter-spacing: 12px; color: #1e293b; margin: 24px 0;">${code}</h1>
+              <p style="color: #64748b;">This code expires in 10 minutes.</p>
+              <p style="color: #64748b; font-size: 14px;">If you didn't request this, ignore this email.</p>
+            </div>
+          `,
+        });
+      }
 
       // Update rate limit
       limiter.count += 1;

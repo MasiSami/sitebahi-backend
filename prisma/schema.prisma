@@ -32,6 +32,7 @@ model User {
   settings      UserSetting[]
   auditLogs     AuditLog[]
   sessions      Session[]
+  otpTokens     OtpToken[]
 
   @@map(name: "users")
 }
@@ -54,6 +55,8 @@ model OtpToken {
   code      String
   expiresAt DateTime
   used      Boolean  @default(false)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
   createdAt DateTime @default(now())
 
   @@index([email])

@@ -61,7 +61,7 @@ export async function submitPaymentConfirmation(orderId: string, userId: string)
       status: 'PENDING_VERIFICATION',
       confirmedAt: new Date(),
       idempotencyKey: `confirm_${orderId}_${userId}`,
-      metadata: { orderPlan: order.planName, months: order.metadata?.months },
+      metadata: { orderPlan: order.planName, months: (order.metadata as any)?.months },
     },
   });
 

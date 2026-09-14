@@ -3,7 +3,8 @@ import { hashPassword, verifyPassword, generateSalt } from '../lib/password';
 import { signJwt, JwtPayload } from '../lib/jwt';
 import { Resend } from 'resend';
 
-const resend = new Resend(process.env.RESEND_API_KEY || '');
+const resendKey = process.env.RESEND_API_KEY || '';
+const resend = resendKey ? new Resend(resendKey) : null;
 const OTP_EXPIRY_MINUTES = 10;
 const OTP_CODE_LENGTH = 6;
 
@@ -30,7 +31,8 @@ export async function sendOtp(email: string): Promise<SendOtpResult> {
 
   // Send email via Resend
   try {
-    await resend.emails.send({
+    if (resend) {
+      await resend.emails.send({
       from: process.env.EMAIL_FROM || 'SITEBAHI <no-reply@sitebahi.app>',
       to: [normalizedEmail],
       subject: 'SITEBAHI Login Code',
@@ -43,7 +45,8 @@ export async function sendOtp(email: string): Promise<SendOtpResult> {
           <p style="color: #64748b; font-size: 14px;">If you didn't request this, ignore this email.</p>
         </div>
       `,
-    });
+      });
+    }
     return { ok: true };
   } catch (err: any) {
     console.error('Email send failed:', err.message);
