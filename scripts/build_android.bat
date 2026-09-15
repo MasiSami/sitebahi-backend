@@ -262,4 +262,5 @@ REM The owner's list. Only https is accepted by the app; an http:// value here i
 REM silently ignored at runtime and the build behaves as if it had no endpoint.
 REM See docs\OWNER-BACKEND.md.
 if /i "%K%"=="events_url"        set "DEFINES=!DEFINES! --dart-define=SITEBAHI_EVENTS_URL=%V%"
+if /i "%K%"=="backend_url"        set "DEFINES=!DEFINES! --dart-define=SITEBAHI_BACKEND_URL=%V%"
 exit /b 0
