@@ -3,9 +3,10 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
+
 
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 import '../core/config.dart';
 
 class BackendApi {
@@ -105,11 +106,11 @@ class BackendApi {
     }
   }
 
-  String _generateCode() {
+  static String _generateCode() {
     return (100000 + DateTime.now().millisecondsSinceEpoch % 900000).toString();
   }
 
-  String _sign(String message) {
+  static String _sign(String message) {
     final key = utf8.encode(AppConfig.activationSecret);
     return Hmac(sha256, key).convert(utf8.encode(message)).toString();
   }

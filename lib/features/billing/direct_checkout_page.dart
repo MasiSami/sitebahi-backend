@@ -18,12 +18,12 @@ import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+
 
 import '../../app/state.dart';
 import '../../core/config.dart';
 import '../../core/format.dart';
-import '../../core/models.dart';
+
 import '../../core/theme.dart';
 import '../../data/account_repo.dart';
 import '../../services/payments.dart';
@@ -290,7 +290,7 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
         padding: const EdgeInsets.all(16),
         children: [
           _AmountCard(quote: quote),
-          const Gap.l,
+          Gap.l,
 
           // Payment method selection
           if (_paymentStatus != 'PENDING_VERIFICATION' && _paymentStatus != 'PAID') ...[
@@ -302,25 +302,25 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
             ),
             _PaymentMethodButton(
               label: 'Google Pay',
-              icon: const Icon(Icons.smartphone_rounded),
+              icon: Icons.smartphone_rounded,
               color: const Color(0xFF4285F4),
               onTap: () => _launchUpi('gpay'),
             ),
-            const Gap.m,
+            Gap.m,
             _PaymentMethodButton(
               label: 'PhonePe',
-              icon: const Icon(Icons.phone_android_rounded),
+              icon: Icons.phone_android_rounded,
               color: const Color(0xFF5F259F),
               onTap: () => _launchUpi('phonepe'),
             ),
-            const Gap.m,
+            Gap.m,
             _PaymentMethodButton(
               label: 'Other UPI App',
-              icon: const Icon(Icons.swap_horiz_rounded),
+              icon: Icons.swap_horiz_rounded,
               color: th.colorScheme.primary,
               onTap: () => _launchUpi('any'),
             ),
-            const Gap.l,
+            Gap.l,
 
             // UPI details for manual payment
             if (setup.hasVpa) ...[
@@ -337,18 +337,18 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
                   ),
                 ],
               ),
-              const Gap.s,
+              Gap.s,
               _CopyRow(label: 'UPI ID', value: setup.vpa, onCopy: () => _copy(setup.vpa)),
-              const Gap.s,
+              Gap.s,
               _CopyRow(label: 'Amount', value: Fmt.money(quote.payablePaise), onCopy: () => _copy('${(quote.payablePaise / 100).toStringAsFixed(2)}')),
             ],
           ],
 
           // Payment confirmation button
           if (_paymentInitiated && _paymentStatus != 'PENDING_VERIFICATION' && _paymentStatus != 'PAID') ...[
-            const Gap.xl,
+            Gap.xl,
             const Divider(height: 1),
-            const Gap.l,
+            Gap.l,
             Center(
               child: FilledButton.icon(
                 onPressed: _busy ? null : _confirmPayment,
@@ -360,7 +360,7 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
                 ),
               ),
             ),
-            const Gap.s,
+            Gap.s,
             Center(
               child: TextButton(
                 onPressed: () => setState(() => _paymentInitiated = false),
@@ -371,20 +371,20 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
 
           // Pending verification state
           if (_paymentStatus == 'PENDING_VERIFICATION') ...[
-            const Gap.xl,
+            Gap.xl,
             const Divider(height: 1),
-            const Gap.l,
+            Gap.l,
             const Center(
               child: Icon(Icons.hourglass_top_rounded, size: 48, color: Colors.orange),
             ),
-            const Gap.m,
+            Gap.m,
             const Center(
               child: Text(
                 '⏳ Payment Verification in Progress',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
             ),
-            const Gap.s,
+            Gap.s,
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
               child: Text(
@@ -401,16 +401,16 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
 
           // Payment completed
           if (_paymentStatus == 'PAID') ...[
-            const Gap.xl,
+            Gap.xl,
             const Center(child: Icon(Icons.verified_rounded, size: 64, color: Colors.green)),
-            const Gap.m,
+            Gap.m,
             const Center(
               child: Text(
                 '🎉 Payment Verified!',
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.green),
               ),
             ),
-            const Gap.s,
+            Gap.s,
             Center(
               child: Text(
                 'SITEBAHI Pro Activated!\nDuration: ${quote.months} month${quote.months > 1 ? 's' : ''}',
@@ -421,23 +421,23 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
 
           // Payment rejected
           if (_paymentStatus == 'REJECTED') ...[
-            const Gap.xl,
+            Gap.xl,
             const Center(child: Icon(Icons.cancel_rounded, size: 48, color: Colors.red)),
-            const Gap.m,
+            Gap.m,
             const Center(
               child: Text(
                 'Payment Not Verified',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.red),
               ),
             ),
-            const Gap.s,
+            Gap.s,
             Center(
               child: Text(
                 'The admin did not detect this payment.\nYou can start a new payment attempt.',
                 textAlign: TextAlign.center,
               ),
             ),
-            const Gap.l,
+            Gap.l,
             FilledButton(
               onPressed: () => setState(() {
                 _paymentStatus = null;
@@ -450,7 +450,7 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
           ],
 
           if (_error != null) ...[
-            const Gap.l,
+            Gap.l,
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
