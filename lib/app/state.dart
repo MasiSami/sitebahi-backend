@@ -249,7 +249,11 @@ class AppState extends ChangeNotifier {
   Future<AuthResult> signInWithPhone({required String phone, String name = ''}) async {
     if (!AccountRepo.validPhone(phone)) return const AuthResult.fail(AuthFailure.invalidPhone);
     final r = await accounts.upsertUser(phone: phone, name: name, provider: 'phone');
-    if (r.ok) await _afterSignIn();
+    if (r.ok) {
+      // Phone sign-in doesn't have a backend password, so no JWT token.
+      // Direct payment requires auth — fall back to local-only mode.
+      await _afterSignIn();
+    }
     return r;
   }
 

@@ -169,6 +169,7 @@ class SKey {
 
   static const activeUserId = 'active_user_id';
   static const trialUsed = 'trial_used';
+  static const authToken = 'auth_token';
 
   // There are deliberately no keys here for the UPI id, the payee name, the
   // Razorpay key or the payment mode. They used to exist, and a settings row is

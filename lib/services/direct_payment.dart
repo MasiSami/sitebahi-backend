@@ -18,6 +18,8 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import '../core/config.dart';
+import '../core/db.dart';
+import 'package:sqflite/sqflite.dart';
 
 class DirectPaymentService {
   DirectPaymentService._();
@@ -27,11 +29,17 @@ class DirectPaymentService {
     throw StateError('Backend not configured');
   }
 
-  /// Get stored auth token
+  /// Get stored auth token from settings.
   static Future<String?> getToken() async {
-    // Token is stored in SharedPreferences by AccountRepo
-    // This will be passed from AppState
-    return null; // Placeholder - will be injected
+    try {
+      final db = await openDatabase('sitebahi.db');
+      final rows = await db.query('settings', where: 'key = ?', whereArgs: [SKey.authToken]);
+      if (rows.isEmpty) return null;
+      final token = rows.first['value'] as String?;
+      return token?.isEmpty == true ? null : token;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Create order on backend

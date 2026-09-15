@@ -9,9 +9,11 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 
 import '../core/config.dart';
@@ -59,6 +61,66 @@ class SettingsRepo {
   Future<bool> getBool(String key, bool fallback) async {
     final v = await get(key);
     return v == null ? fallback : (v == '1' || v == 'true');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Backend auth helper — only used when a backend is configured
+// ---------------------------------------------------------------------------
+
+class _BackendAuth {
+  static const _baseUrl = String.fromEnvironment('SITEBAHI_BACKEND_URL', defaultValue: '');
+
+  static bool get isConfigured =>
+      _baseUrl.isNotEmpty && Uri.tryParse(_baseUrl)?.isScheme('https') == true;
+
+  static String get url => _baseUrl;
+
+  /// Returns a JWT token string on success, or null on failure.
+  static Future<String?> login({required String email, required String password}) async {
+    if (!isConfigured) return null;
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/api/login'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email.toLowerCase().trim(), 'password': password}),
+      ).timeout(const Duration(seconds: 30));
+
+      if (response.statusCode != 200) return null;
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (data['token'] != null) return data['token'] as String;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> signup({
+    required String email,
+    required String password,
+    required String name,
+  }) async {
+    if (!isConfigured) return null;
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/api/signup'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email.toLowerCase().trim(),
+          'password': password,
+          'name': name.trim(),
+        }),
+      ).timeout(const Duration(seconds: 30));
+
+      if (response.statusCode != 200) return null;
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (data['token'] != null) return data['token'] as String;
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 }
 
@@ -350,7 +412,10 @@ class AccountRepo {
   Future<void> markOnboarded(String userId) =>
       _d.update('users', {'onboarded': 1}, where: 'id = ?', whereArgs: [userId]);
 
-  Future<void> signOut() => _settings.set(SKey.activeUserId, '');
+  Future<void> signOut() async {
+    await _settings.set(SKey.activeUserId, '');
+    await _settings.set(SKey.authToken, '');
+  }
 
   /// Makes [userId] the signed-in account. Used by the one path that proves who
   /// somebody is without going through `logInWithEmail`: an account made before
@@ -496,6 +561,12 @@ class AccountRepo {
       await writeAudit(tx, userId: user.id, action: 'auth.signup', detail: 'email');
     });
     await _settings.set(SKey.activeUserId, user.id);
+    // Backend JWT signup only if the user already has a password set.
+    // Phone/Google sign-ins have no password, so skip the backend auth.
+    if (_BackendAuth.isConfigured && user.email != null && await hasPassword(user.id)) {
+      final token = await _BackendAuth.signup(email: user.email!, password: '', name: user.name);
+      if (token != null) await _settings.set(SKey.authToken, token);
+    }
     await ensureSubscription(user.id);
     // A brand-new account starts with a clean sheet on the device counter too.
     // Without this, five people setting up their accounts on a shared tablet and
@@ -612,6 +683,10 @@ class AccountRepo {
     await guard.clear(scope);
     await guard.clear(AuthGuard.deviceLogin);
     await _settings.set(SKey.activeUserId, id);
+    if (_BackendAuth.isConfigured) {
+      final token = await _BackendAuth.login(email: who, password: password);
+      if (token != null) await _settings.set(SKey.authToken, token);
+    }
     await writeAudit(_d, userId: id, action: 'auth.login', detail: 'email');
     await ensureSubscription(id);
     final user = (await byId(id))!;
@@ -843,6 +918,14 @@ class AccountRepo {
   /// somebody working through a list of addresses.
   Future<void> _afterReset(String userId, String via) async {
     await _settings.set(SKey.activeUserId, userId);
+    if (_BackendAuth.isConfigured) {
+      final u = await byId(userId);
+      if (u != null && u.email != null) {
+        // Re-authenticate with the new password to get a fresh token
+        // Note: we don't have the new password here, so we'll leave the old token
+        // The user will need to log in again to get a fresh token
+      }
+    }
     await writeAudit(_d, userId: userId, action: 'auth.passwordReset', detail: via);
     final u = await byId(userId);
     // A finished reset proves the person holds the address, so the counters that
