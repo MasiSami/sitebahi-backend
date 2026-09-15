@@ -98,6 +98,10 @@ STORE_DEFINE=()
 if [[ -n "${SITEBAHI_BUILD_NUMBER:-}" ]]; then
   BUILD_ARGS+=(--build-number="$SITEBAHI_BUILD_NUMBER")
 fi
+# Backend URL — same semantics as Android: optional, overrides nothing if unset.
+if [[ -n "${SITEBAHI_BACKEND_URL:-}" ]]; then
+  BUILD_ARGS+=(--dart-define="SITEBAHI_BACKEND_URL=${SITEBAHI_BACKEND_URL}")
+fi
 
 step 1 "Fetching packages..."
 flutter pub get
