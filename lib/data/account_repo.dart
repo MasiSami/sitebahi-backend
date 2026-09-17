@@ -62,6 +62,21 @@ class SettingsRepo {
     final v = await get(key);
     return v == null ? fallback : (v == '1' || v == 'true');
   }
+
+  /// Store or clear the backend JWT token alongside the user id.
+  Future<void> setAuthToken(String? token) async {
+    if (token == null || token.isEmpty) {
+      await _settings.set(SKey.authToken, '');
+    } else {
+      await _settings.set(SKey.authToken, token);
+    }
+  }
+
+  /// Return the stored JWT for the active session, or null if not set.
+  Future<String?> getAuthToken() async {
+    final token = await _settings.get(SKey.authToken);
+    return token?.isEmpty == true ? null : token;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -81,7 +96,7 @@ class _BackendAuth {
     if (!isConfigured) return null;
     try {
       final response = await http.post(
-        Uri.parse('$_baseUrl/api/login'),
+        Uri.parse('$_baseUrl/api/auth/login'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email.toLowerCase().trim(), 'password': password}),
       ).timeout(const Duration(seconds: 30));
@@ -96,7 +111,7 @@ class _BackendAuth {
     }
   }
 
-  static Future<String?> signup({
+}
     required String email,
     required String password,
     required String name,
@@ -561,12 +576,6 @@ class AccountRepo {
       await writeAudit(tx, userId: user.id, action: 'auth.signup', detail: 'email');
     });
     await _settings.set(SKey.activeUserId, user.id);
-    // Backend JWT signup only if the user already has a password set.
-    // Phone/Google sign-ins have no password, so skip the backend auth.
-    if (_BackendAuth.isConfigured && user.email != null && await hasPassword(user.id)) {
-      final token = await _BackendAuth.signup(email: user.email!, password: '', name: user.name);
-      if (token != null) await _settings.set(SKey.authToken, token);
-    }
     await ensureSubscription(user.id);
     // A brand-new account starts with a clean sheet on the device counter too.
     // Without this, five people setting up their accounts on a shared tablet and

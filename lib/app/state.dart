@@ -196,9 +196,19 @@ class AppState extends ChangeNotifier {
       entitlements = Entitlements.initial;
       return;
     }
+    // Restore backend session if available
+    final savedToken = await accounts.getAuthToken();
+    if (savedToken != null) _sessionToken = savedToken;
     subscription = await accounts.ensureSubscription(u.id);
     entitlements = await accounts.entitlements(u.id);
   }
+
+  /// The JWT token from the backend, set at login and restored on boot.
+  String? _sessionToken;
+
+  /// Returns the active backend JWT, or null if not authenticated with a
+  /// backend (phone/Google-only sign-in without a password).
+  String? getSessionToken() => _sessionToken;
 
   // =========================================================================
   // preferences
@@ -239,23 +249,6 @@ class AppState extends ChangeNotifier {
   // =========================================================================
   // auth
   // =========================================================================
-
-  /// Creates or resumes the account that owns [phone].
-  ///
-  /// Kept for the installs that were made before passwords existed, and for the
-  /// Google path. New accounts go through [signUpWithEmail]: a number nobody
-  /// checked is a name for a ledger, not a credential, and it stopped being good
-  /// enough the moment the owner started keeping a record of who paid.
-  Future<AuthResult> signInWithPhone({required String phone, String name = ''}) async {
-    if (!AccountRepo.validPhone(phone)) return const AuthResult.fail(AuthFailure.invalidPhone);
-    final r = await accounts.upsertUser(phone: phone, name: name, provider: 'phone');
-    if (r.ok) {
-      // Phone sign-in doesn't have a backend password, so no JWT token.
-      // Direct payment requires auth — fall back to local-only mode.
-      await _afterSignIn();
-    }
-    return r;
-  }
 
   /// Sign-up: a name, a password, then the email address it belongs to.
   Future<AuthResult> signUpWithEmail({
