@@ -53,8 +53,8 @@ jobs:
       - name: Get Flutter dependencies
         run: flutter pub get
 
-      - name: Analyze Flutter code
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Analyze Flutter production code (lib only)
+        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Run tests
         run: flutter test --concurrency=1

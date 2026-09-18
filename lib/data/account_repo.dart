@@ -268,6 +268,12 @@ class AccountRepo {
   Database get _d => AppDb.instance.db;
   SettingsRepo get _settings => const SettingsRepo();
 
+  /// Store or clear the backend JWT token alongside the user id.
+  Future<void> setAuthToken(String? token) async => _settings.setAuthToken(token);
+
+  /// Return the stored JWT for the active session, or null if not set.
+  Future<String?> getAuthToken() async => _settings.getAuthToken();
+
   /// The attempt counters. Public so a test can read a countdown, and so the
   /// "start over" path can wipe them; see lib/data/auth_guard.dart.
   AuthGuard get guard => const AuthGuard();
