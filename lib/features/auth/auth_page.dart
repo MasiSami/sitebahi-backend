@@ -242,7 +242,7 @@ class _AuthPageState extends State<AuthPage> {
     // `_busy` is deliberately left true on that path: this screen is about to be
     // replaced, and clearing it would flash an enabled button first.
     if (r.ok) {
-      await _afterSignIn();
+      await app.afterSignIn();
       if (!mounted) return;
       return;
     }
@@ -918,15 +918,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           Text('Which account?', style: th.textTheme.titleMedium),
           Gap.xs,
           Text(
-            // Two different sentences, because two different things happen next,
-            // and the button below says the same thing. `canMail` is the one honest
-            // way to know which — it is the field `beginPasswordReset` itself reads.
-            PasswordReset.canMail
-                ? 'Enter the email address you signed up with and we will send a '
-                    'six-digit code to it. Your sites and records are untouched by '
-                    'this — only the password changes.'
-                : 'Enter the email address you signed up with. Your sites and records '
-                    'are untouched by this — only the password changes.',
+            'Enter the email address you signed up with and we will send a '
+            'six-digit code to it. Your sites and records are untouched by '
+            'this — only the password changes.',
             style: th.textTheme.bodySmall,
           ),
           Gap.l,
@@ -935,18 +929,14 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           Gap.l,
           FilledButton(
             onPressed: _busy ? null : _start,
-            // Named after what it does. "Continue" on a build that is about to send
-            // mail hides the one fact the person needs, and "Get OTP" on a build
-            // that cannot send any would be a lie.
             child: _busy
                 ? const _Spinner()
-                : Text(PasswordReset.canMail ? 'Email me a code' : 'Continue'),
+                : const Text('Email me a code'),
           ),
         ],
       );
 
   Widget _askCode(ThemeData th) {
-    final mailed = _route == ResetRoute.mailed;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -954,7 +944,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           switch (_route) {
             ResetRoute.mailed => 'Check your email',
             ResetRoute.mailFailed => 'The email did not go out',
-            _ => 'Get a code from SITEBAHI',
+            _ => 'Get a code',
           },
           style: th.textTheme.titleMedium,
         ),
@@ -963,18 +953,10 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         Gap.l,
         SbField(
           controller: _code,
-          label: mailed ? 'Six-digit code' : 'Code from SITEBAHI',
-          hint: mailed ? '123456' : 'ABCD-EFGH',
-          // The box takes either code, and this is where that has to be said. A
-          // person whose emailed code never arrived rings the owner, gets eight
-          // characters, and needs to know they can type them here instead of going
-          // back a step and starting again.
-          helper: mailed ? 'An eight-character code from SITEBAHI also works here.' : null,
+          label: 'Six-digit code',
+          hint: '123456',
           icon: Icons.pin_outlined,
           autofocus: true,
-          // Not restricted to digits even when six digits are expected, precisely
-          // because of the line above: a formatter that drops letters would make the
-          // fallback code untypeable on the screen that recommends it.
           capitalization: TextCapitalization.characters,
         ),
         Gap.m,
@@ -997,9 +979,10 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           onPressed: _busy ? null : _finish,
           child: _busy ? const _Spinner() : const Text('Set password and log in'),
         ),
-        // Only offered when there is a mailer to ask again. On the askOwner route
-        // the button would do nothing but mint a code nobody is going to read.
-        if (PasswordReset.canMail && _route != ResetRoute.askOwner) ...[
+        // Only offered when there is a mailer to ask again. With no mailer the
+        // reset is simply unavailable, so a button here would promise something
+        // this build cannot do.
+        if (PasswordReset.canMail) ...[
           Gap.s,
           TextButton(
             onPressed: _busy ? null : () => _start(again: true),
@@ -1047,13 +1030,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         // this is "wait half an hour" or "today's allowance is spent, ask now". The
         // fallback covers a mailer that threw something unreadable.
         return '${_routeNote ?? 'The code could not be emailed to $email just now.'} '
-            'A code from ${AppConfig.supportEmail} (or WhatsApp '
-            '${AppConfig.supportPhone}) works in the box below just as well.';
+            'Password reset is only available by email. Please try again later.';
       default:
-        return 'This copy of ${AppConfig.appName} sends no email of its own, so the '
-            'code comes from us. Message ${AppConfig.supportEmail} '
-            '(or WhatsApp ${AppConfig.supportPhone}) with the address $email and '
-            'you will get an eight-character code that works only on this account.';
+        return 'Enter the code sent to your email.';
     }
   }
 }

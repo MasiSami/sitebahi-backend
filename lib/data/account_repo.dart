@@ -838,7 +838,8 @@ class AccountRepo {
     await writeAudit(_d, userId: user.id, action: 'auth.resetRequested');
 
     final mailer = ResetMailer.mailer;
-    if (mailer == null) return ResetStart(ResetRoute.askOwner, who);
+    // No mailer configured – password reset not available without email OTP.
+    if (mailer == null) return ResetStart(ResetRoute.mailFailed, who, message: 'Password reset is unavailable because no email service is configured.');
     try {
       await mailer.send(email: who, code: code, appName: AppConfig.appName);
       return ResetStart(ResetRoute.mailed, who);

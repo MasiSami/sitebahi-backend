@@ -258,14 +258,14 @@ class AppState extends ChangeNotifier {
     String? phone,
   }) async {
     final r = await accounts.signUpWithEmail(name: name, email: email, password: password, phone: phone);
-    if (r.ok) await _afterSignIn();
+    if (r.ok) await afterSignIn();
     return r;
   }
 
   /// Log in: the address on top, the password below it.
   Future<AuthResult> logInWithEmail({required String email, required String password}) async {
     final r = await accounts.logInWithEmail(email: email, password: password);
-    if (r.ok) await _afterSignIn();
+    if (r.ok) await afterSignIn();
     return r;
   }
 
@@ -281,7 +281,7 @@ class AppState extends ChangeNotifier {
     required String newPassword,
   }) async {
     final r = await accounts.completePasswordReset(email: email, code: code, newPassword: newPassword);
-    if (r.ok) await _afterSignIn();
+    if (r.ok) await afterSignIn();
     return r;
   }
 
@@ -296,7 +296,7 @@ class AppState extends ChangeNotifier {
     final r = await accounts.setPassword(userId: u.id, password: password);
     if (r.ok) {
       await accounts.makeActive(u.id);
-      await _afterSignIn();
+      await afterSignIn();
     }
     return r;
   }
@@ -318,7 +318,7 @@ class AppState extends ChangeNotifier {
   /// So: identity, notify, then the decoration, each guarded on its own. A
   /// failure now costs an empty list on a screen that has a refresh on it, which
   /// is recoverable, instead of a door that will not open.
-  Future<void> _afterSignIn() async {
+  Future<void> afterSignIn() async {
     await _loadIdentity();
     notifyListeners();
     await _refreshAfterSignIn();

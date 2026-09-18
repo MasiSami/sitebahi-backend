@@ -281,7 +281,7 @@ void main() {
       await makeAccount();
       for (var i = 0; i < AuthGuard.resetRule.burst; i++) {
         final r = await repo.beginPasswordReset(email);
-        expect(r.route, ResetRoute.askOwner, reason: 'no mailer on this build');
+        expect(r.route, ResetRoute.mailFailed, reason: 'no mailer on this build');
       }
       final over = await repo.beginPasswordReset(email);
       expect(over.route, ResetRoute.tooMany,
@@ -320,7 +320,7 @@ void main() {
         await repo.logInWithEmail(email: email, password: 'wrong$i');
       }
       final start = await repo.beginPasswordReset(email);
-      expect(start.route, ResetRoute.askOwner);
+      expect(start.route, ResetRoute.mailFailed);
       // The owner's own code, minted the way scripts\make_reset.bat mints it. Used
       // rather than the six-digit one because only that one's hash is stored, and a
       // test has no more business recovering it than an attacker does.

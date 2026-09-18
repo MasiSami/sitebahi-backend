@@ -450,12 +450,35 @@ class _QuoteCard extends StatelessWidget {
             paise: quote.grossPaise,
             note: '${Fmt.money(AppConfig.proMonthlyPaise)} per month',
           ),
-          if (quote.discountPaise > 0)
+          if (quote.discountPaise > 0) ...[
+            // Original price with strikethrough and discounted price
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${Fmt.money(quote.grossPaise)}',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        decoration: TextDecoration.lineThrough,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  Gap.s,
+                  Text(
+                    '${Fmt.money(quote.payablePaise)} (${quote.coupon!.percent}% off)',
+                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
             MoneyRow(
               label: 'Coupon ${quote.coupon!.code} (−${quote.coupon!.percent}%)',
               paise: -quote.discountPaise,
               color: Tint.onSuccess(context),
             ),
+          ],
           const Divider(height: 18),
           MoneyRow(label: 'To pay', paise: quote.payablePaise, bold: true),
           if (quote.isFree)

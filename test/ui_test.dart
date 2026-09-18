@@ -176,12 +176,14 @@ void main() {
       expect(find.textContaining('six-digit code'), findsOneWidget);
     });
 
-    testWidgets('with no mailer, it promises no email', (tester) async {
+    testWidgets('with no mailer, it still asks for an email code', (tester) async {
       expect(ResetMailer.mailer, isNull);
       await pumpAt(tester, const ForgotPasswordPage(), size: phoneSize);
 
-      expect(find.widgetWithText(FilledButton, 'Continue'), findsOneWidget);
-      expect(find.textContaining('six-digit code'), findsNothing);
+      // Password reset is email-only: the button and the copy both say so,
+      // whether or not this build has a mailer to send with.
+      expect(find.widgetWithText(FilledButton, 'Email me a code'), findsOneWidget);
+      expect(find.textContaining('six-digit code'), findsOneWidget);
     });
 
     testWidgets('the address is carried over so nobody types it twice', (tester) async {

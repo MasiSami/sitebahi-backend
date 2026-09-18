@@ -352,7 +352,8 @@ void main() {
     test('the screen says where the code comes from when nothing can send mail', () async {
       await makeAccount();
       expect(ResetMailer.mailer, isNull);
-      expect((await repo.beginPasswordReset(email)).route, ResetRoute.askOwner);
+      // With no mailer configured, password reset is unavailable
+      expect((await repo.beginPasswordReset(email)).route, ResetRoute.mailFailed);
     });
 
     test('an owner-minted code works with no mailer and no stored code', () async {
