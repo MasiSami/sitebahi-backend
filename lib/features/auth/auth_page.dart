@@ -241,7 +241,11 @@ class _AuthPageState extends State<AuthPage> {
     // On success the router rebuilds from AppState.landing — nothing to push.
     // `_busy` is deliberately left true on that path: this screen is about to be
     // replaced, and clearing it would flash an enabled button first.
-    if (r.ok) return;
+    if (r.ok) {
+      await _afterSignIn();
+      if (!mounted) return;
+      return;
+    }
 
     switch (r.failure) {
       case AuthFailure.noAccount:
