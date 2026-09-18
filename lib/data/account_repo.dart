@@ -66,15 +66,23 @@ class SettingsRepo {
   /// Store or clear the backend JWT token alongside the user id.
   Future<void> setAuthToken(String? token) async {
     if (token == null || token.isEmpty) {
-      await _settings.set(SKey.authToken, '');
+      await _d.insert(
+        'settings',
+        {'key': SKey.authToken, 'value': ''},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     } else {
-      await _settings.set(SKey.authToken, token);
+      await _d.insert(
+        'settings',
+        {'key': SKey.authToken, 'value': token},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
   }
 
   /// Return the stored JWT for the active session, or null if not set.
   Future<String?> getAuthToken() async {
-    final token = await _settings.get(SKey.authToken);
+    final token = await get(SKey.authToken);
     return token?.isEmpty == true ? null : token;
   }
 }
@@ -111,32 +119,6 @@ class _BackendAuth {
     }
   }
 
-}
-    required String email,
-    required String password,
-    required String name,
-  }) async {
-    if (!isConfigured) return null;
-    try {
-      final response = await http.post(
-        Uri.parse('$_baseUrl/api/signup'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'email': email.toLowerCase().trim(),
-          'password': password,
-          'name': name.trim(),
-        }),
-      ).timeout(const Duration(seconds: 30));
-
-      if (response.statusCode != 200) return null;
-
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      if (data['token'] != null) return data['token'] as String;
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
