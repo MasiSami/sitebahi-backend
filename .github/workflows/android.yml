@@ -1,0 +1,135 @@
+name: Android Build
+
+on:
+  push:
+    branches: [sitebahi-flutter, master]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build Android Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+          cache: true
+
+      - name: Install secrets from environment
+        run: |
+          cat > secrets.properties <<EOF
+          activation_secret=${{ secrets.SITEBAHI_ACTIVATION_SECRET }}
+          upi_vpa=${{ secrets.SITEBAHI_UPI_VPA }}
+          upi_name=${{ secrets.SITEBAHI_UPI_NAME }}
+          pay_url=${{ secrets.SITEBAHI_PAY_URL }}
+          events_url=${{ secrets.SITEBAHI_EVENTS_URL }}
+          backend_url=${{ secrets.SITEBAHI_BACKEND_URL }}
+          razorpay_key_id=${{ secrets.SITEBAHI_RZP_KEY_ID }}
+          razorpay_key_secret=${{ secrets.SITEBAHI_RZP_KEY_SECRET }}
+          EOF
+
+      - name: Set Gradle memory for GitHub Actions runner
+        run: |
+          echo "org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=512m" >> android/gradle.properties
+          echo "org.gradle.parallel=false" >> android/gradle.properties
+          echo "org.gradle.workers.max=1" >> android/gradle.properties
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Analyze Flutter code
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test --concurrency=1
+
+      - name: Build ARM64 APK
+        run: flutter build apk --release --target-platform android-arm64
+        env:
+          SITEBAHI_ACTIVATION_SECRET: ${{ secrets.SITEBAHI_ACTIVATION_SECRET }}
+          SITEBAHI_UPI_VPA: ${{ secrets.SITEBAHI_UPI_VPA }}
+          SITEBAHI_UPI_NAME: ${{ secrets.SITEBAHI_UPI_NAME }}
+          SITEBAHI_PAY_URL: ${{ secrets.SITEBAHI_PAY_URL }}
+          SITEBAHI_EVENTS_URL: ${{ secrets.SITEBAHI_EVENTS_URL }}
+          SITEBAHI_BACKEND_URL: ${{ secrets.SITEBAHI_BACKEND_URL }}
+
+      - name: Build Armeabi APK
+        run: flutter build apk --release --split-per-abi --target-platform android-arm
+        env:
+          SITEBAHI_ACTIVATION_SECRET: ${{ secrets.SITEBAHI_ACTIVATION_SECRET }}
+          SITEBAHI_UPI_VPA: ${{ secrets.SITEBAHI_UPI_VPA }}
+          SITEBAHI_UPI_NAME: ${{ secrets.SITEBAHI_UPI_NAME }}
+          SITEBAHI_PAY_URL: ${{ secrets.SITEBAHI_PAY_URL }}
+          SITEBAHI_EVENTS_URL: ${{ secrets.SITEBAHI_EVENTS_URL }}
+          SITEBAHI_BACKEND_URL: ${{ secrets.SITEBAHI_BACKEND_URL }}
+
+      - name: Build Universal APK
+        run: flutter build apk --release
+        env:
+          SITEBAHI_ACTIVATION_SECRET: ${{ secrets.SITEBAHI_ACTIVATION_SECRET }}
+          SITEBAHI_UPI_VPA: ${{ secrets.SITEBAHI_UPI_VPA }}
+          SITEBAHI_UPI_NAME: ${{ secrets.SITEBAHI_UPI_NAME }}
+          SITEBAHI_PAY_URL: ${{ secrets.SITEBAHI_PAY_URL }}
+          SITEBAHI_EVENTS_URL: ${{ secrets.SITEBAHI_EVENTS_URL }}
+          SITEBAHI_BACKEND_URL: ${{ secrets.SITEBAHI_BACKEND_URL }}
+
+      - name: Build App Bundle (AAB)
+        run: flutter build appbundle --release
+        env:
+          SITEBAHI_ACTIVATION_SECRET: ${{ secrets.SITEBAHI_ACTIVATION_SECRET }}
+          SITEBAHI_UPI_VPA: ${{ secrets.SITEBAHI_UPI_VPA }}
+          SITEBAHI_UPI_NAME: ${{ secrets.SITEBAHI_UPI_NAME }}
+          SITEBAHI_PAY_URL: ${{ secrets.SITEBAHI_PAY_URL }}
+          SITEBAHI_EVENTS_URL: ${{ secrets.SITEBAHI_EVENTS_URL }}
+          SITEBAHI_BACKEND_URL: ${{ secrets.SITEBAHI_BACKEND_URL }}
+
+      - name: Upload ARM64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SITEBAHI-arm64-apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          retention-days: 7
+
+      - name: Upload Armeabi APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SITEBAHI-armeabi-apk
+          path: build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          retention-days: 7
+
+      - name: Upload Universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SITEBAHI-universal-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 7
+
+      - name: Upload App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: SITEBAHI-aab
+          path: build/app/outputs/bundle/release/app-release.aab
+          retention-days: 7
+
+      - name: Report artifacts
+        run: |
+          echo "ARM64 APK: $(ls -la build/app/outputs/flutter-apk/app-arm64-v8a-release.apk 2>/dev/null || echo NOT FOUND)"
+          echo "Armeabi APK: $(ls -la build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk 2>/dev/null || echo NOT FOUND)"
+          echo "Universal APK: $(ls -la build/app/outputs/flutter-apk/app-release.apk 2>/dev/null || echo NOT FOUND)"
+          echo "App Bundle: $(ls -la build/app/outputs/bundle/release/app-release.aab 2>/dev/null || echo NOT FOUND)"

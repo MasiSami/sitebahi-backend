@@ -1,0 +1,76 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [sitebahi-flutter, master]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build Windows Release
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+          cache: true
+
+      - name: Install secrets from environment
+        run: |
+          $secrets = @(
+            "activation_secret=${{ secrets.SITEBAHI_ACTIVATION_SECRET }}",
+            "upi_vpa=${{ secrets.SITEBAHI_UPI_VPA }}",
+            "upi_name=${{ secrets.SITEBAHI_UPI_NAME }}",
+            "pay_url=${{ secrets.SITEBAHI_PAY_URL }}",
+            "events_url=${{ secrets.SITEBAHI_EVENTS_URL }}",
+            "backend_url=${{ secrets.SITEBAHI_BACKEND_URL }}",
+            "razorpay_key_id=${{ secrets.SITEBAHI_RZP_KEY_ID }}",
+            "razorpay_key_secret=${{ secrets.SITEBAHI_RZP_KEY_SECRET }}"
+          )
+          $secrets | Out-File -Encoding utf8 -FilePath secrets.properties
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Analyze Flutter code
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test --concurrency=1
+
+      - name: Build Windows Release
+        run: flutter build windows --release
+        env:
+          SITEBAHI_ACTIVATION_SECRET: ${{ secrets.SITEBAHI_ACTIVATION_SECRET }}
+          SITEBAHI_UPI_VPA: ${{ secrets.SITEBAHI_UPI_VPA }}
+          SITEBAHI_UPI_NAME: ${{ secrets.SITEBAHI_UPI_NAME }}
+          SITEBAHI_PAY_URL: ${{ secrets.SITEBAHI_PAY_URL }}
+          SITEBAHI_EVENTS_URL: ${{ secrets.SITEBAHI_EVENTS_URL }}
+          SITEBAHI_BACKEND_URL: ${{ secrets.SITEBAHI_BACKEND_URL }}
+
+      - name: Upload Windows Portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: SITEBAHI-windows-portable
+          path: build/windows/x64/runner/Release/**
+          retention-days: 7
+
+      - name: Report artifacts
+        run: |
+          if (Test-Path "build\windows\x64\runner\Release\sitebahi.exe") {
+            $exe = "build\windows\x64\runner\Release\sitebahi.exe"
+            $size = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+            echo "Windows Portable: $exe ($size MB)"
+          } else {
+            echo "Windows Portable: NOT FOUND"
+            dir build\windows\x64\runner\Release\ 2>$null
+          }
