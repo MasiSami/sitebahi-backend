@@ -265,7 +265,12 @@ class AppState extends ChangeNotifier {
   /// Log in: the address on top, the password below it.
   Future<AuthResult> logInWithEmail({required String email, required String password}) async {
     final r = await accounts.logInWithEmail(email: email, password: password);
-    if (r.ok) await afterSignIn();
+    if (r.ok) {
+      // Set session token from backend if available
+      final token = await accounts.getAuthToken();
+      if (token != null) _sessionToken = token;
+      await afterSignIn();
+    }
     return r;
   }
 

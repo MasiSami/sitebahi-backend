@@ -74,54 +74,7 @@ class PasswordReset {
   /// True when a code by email is possible on this build.
   static bool get canMail => ResetMailer.mailer != null;
 
-  /// Mints the code the owner reads out. Runs on the owner's PC.
-  static String issueOwnerCode({required String email, required DateTime lastValidDay}) {
-    final who = normaliseEmail(email);
-    if (who.isEmpty || !who.contains('@')) {
-      throw ArgumentError.value(email, 'email', 'A reset code has to be bound to an email address');
-    }
-    final day = dayNumber(lastValidDay);
-    if (day < dayNumber(DateTime.now())) {
-      throw ArgumentError.value(lastValidDay, 'lastValidDay', 'That day is already past');
-    }
-    if (day >= (1 << _dayBits)) {
-      throw ArgumentError.value(lastValidDay, 'lastValidDay', 'Too far in the future to encode');
-    }
-    final value = (day << _sigBits) | _tag(who: who, day: day);
-    final out = StringBuffer();
-    for (var i = 0; i < _codeLength; i++) {
-      out.write(_alphabet[(value >> ((_codeLength - 1 - i) * 5)) & 31]);
-    }
-    return format(out.toString());
-  }
-
-  /// True when [code] was minted for [email] and today is not past its last
-  /// valid day. One answer for every kind of failure on purpose: telling a
-  /// stranger "right code, wrong account" confirms the code is real.
-  static bool verifyOwnerCode({required String code, required String email}) {
-    final raw = clean(code);
-    if (raw.length != _codeLength) return false;
-
-    var value = 0;
-    for (final ch in raw.codeUnits) {
-      final i = _alphabet.indexOf(String.fromCharCode(ch));
-      if (i < 0) return false;
-      value = (value << 5) | i;
-    }
-    final sig = value & ((1 << _sigBits) - 1);
-    final day = (value >> _sigBits) & ((1 << _dayBits) - 1);
-    if (_tag(who: normaliseEmail(email), day: day) != sig) return false;
-    return day >= dayNumber(DateTime.now());
-  }
-
-  static int _tag({required String who, required int day}) {
-    final mac = Hmac(sha256, utf8.encode(_secret)).convert(utf8.encode('reset-v1|$who|$day'));
-    var v = 0;
-    for (var i = 0; i < 4; i++) {
-      v = (v << 8) | mac.bytes[i];
-    }
-    return v & ((1 << _sigBits) - 1);
-  }
+  // Owner code functionality removed - only email OTP reset is supported.
 
   static String normaliseEmail(String email) => email.trim().toLowerCase();
 

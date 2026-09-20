@@ -1,12 +1,12 @@
 /// Direct UPI checkout with backend verification.
 ///
 /// Flow:
-/// 1. User selects GPay/PhonePe/UPI
+/// 1. User selects GPay/PhonePe/Any UPI
 /// 2. App launches UPI intent with pre-filled VPA + amount
 /// 3. User pays in their UPI app
 /// 4. User returns to app and taps "I COMPLETED THE PAYMENT"
 /// 5. Backend creates order + payment (PENDING_VERIFICATION)
-/// 6. WhatsApp notification sent to admin
+/// 6. Telegram notification sent to admin
 /// 7. Admin approves/rejects via backend
 /// 8. Pro activated automatically
 library;
@@ -302,21 +302,21 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
             ),
             _PaymentMethodButton(
               label: 'Google Pay',
-              icon: Icons.smartphone_rounded,
+              icon: Icons.account_balance_wallet_rounded,
               color: const Color(0xFF4285F4),
               onTap: () => _launchUpi('gpay'),
             ),
             Gap.m,
             _PaymentMethodButton(
               label: 'PhonePe',
-              icon: Icons.phone_android_rounded,
+              icon: Icons.phone_iphone_rounded,
               color: const Color(0xFF5F259F),
               onTap: () => _launchUpi('phonepe'),
             ),
             Gap.m,
             _PaymentMethodButton(
-              label: 'Other UPI App',
-              icon: Icons.swap_horiz_rounded,
+              label: 'Any UPI App',
+              icon: Icons.apps_rounded,
               color: th.colorScheme.primary,
               onTap: () => _launchUpi('any'),
             ),

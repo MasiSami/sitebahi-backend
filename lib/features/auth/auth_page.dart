@@ -244,6 +244,10 @@ class _AuthPageState extends State<AuthPage> {
     if (r.ok) {
       await app.afterSignIn();
       if (!mounted) return;
+      // Navigate immediately - the router rebuilds from AppState.landing
+      if (mounted) {
+        setState(() => _busy = false);
+      }
       return;
     }
 

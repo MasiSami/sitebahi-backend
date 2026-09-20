@@ -14,6 +14,10 @@
 /// upgrade that introduced them.
 library;
 
+import 'dart:convert';
+
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sitebahi/core/db.dart';
 import 'package:sitebahi/data/account_repo.dart';
@@ -348,87 +352,89 @@ void main() {
     });
   });
 
-  group('forgotten password — a code from the owner, with no backend at all', () {
-    test('the screen says where the code comes from when nothing can send mail', () async {
+  group('forgotten password — email OTP only', () {
+    test('with no mailer configured, password reset is unavailable', () async {
       await makeAccount();
       expect(ResetMailer.mailer, isNull);
-      // With no mailer configured, password reset is unavailable
       expect((await repo.beginPasswordReset(email)).route, ResetRoute.mailFailed);
     });
 
-    test('an owner-minted code works with no mailer and no stored code', () async {
+    test('with mailer, a six-digit code is sent by email', () async {
       await makeAccount();
-      await repo.signOut();
-      final code = PasswordReset.issueOwnerCode(
-          email: email, lastValidDay: DateTime.now().add(const Duration(days: 1)));
+      ResetMailer.mailer = _SpyMailer();
+      final r = await repo.beginPasswordReset(email);
+      expect(r.route, ResetRoute.mailed);
+      expect(ResetMailer.mailer, isA<_SpyMailer>());
+      final mailer = ResetMailer.mailer as _SpyMailer;
+      expect(mailer.sent.length, 1);
+      expect(mailer.sent.first.email, email);
+      expect(mailer.sent.first.code.length, 6);
+      expect(int.tryParse(mailer.sent.first.code), isNotNull);
+    });
 
-      // Note that beginPasswordReset was never called. This is the flight-mode
-      // path: nothing was stored, so nothing had to be.
+    test('the six-digit code from email works', () async {
+      await makeAccount();
+      ResetMailer.mailer = _SpyMailer();
+      await repo.beginPasswordReset(email);
+      final mailer = ResetMailer.mailer as _SpyMailer;
+      final code = mailer.sent.first.code;
+
       final r = await repo.completePasswordReset(
           email: email, code: code, newPassword: 'naya-password-9');
       expect(r.ok, isTrue);
       expect((await repo.logInWithEmail(email: email, password: 'naya-password-9')).ok, isTrue);
     });
 
-    test('it is bound to one address, so it cannot be pointed at another account', () async {
+    test('wrong code is rejected', () async {
       await makeAccount();
-      await makeAccount(at: 'suresh@example.com');
-      final forRamesh = PasswordReset.issueOwnerCode(
-          email: email, lastValidDay: DateTime.now().add(const Duration(days: 1)));
+      ResetMailer.mailer = _SpyMailer();
+      await repo.beginPasswordReset(email);
+      final mailer = ResetMailer.mailer as _SpyMailer;
+      final code = mailer.sent.first.code;
 
-      expect(
-          (await repo.completePasswordReset(
-                  email: 'suresh@example.com', code: forRamesh, newPassword: 'naya-password-9'))
-              .failure,
-          AuthFailure.badResetCode);
-      // Suresh's password is untouched by the attempt.
-      expect((await repo.logInWithEmail(email: 'suresh@example.com', password: password)).ok, isTrue);
+      // Change one digit
+      final wrongCode = code.substring(0, 5) + ((int.parse(code[5]) + 1) % 10).toString();
+
+      final r = await repo.completePasswordReset(
+          email: email, code: wrongCode, newPassword: 'naya-password-9');
+      expect(r.failure, AuthFailure.badResetCode);
     });
 
-    test('yesterday\'s code is dead, and a made-up one never lived', () async {
-      expect(
-        PasswordReset.verifyOwnerCode(
-            code: PasswordReset.issueOwnerCode(email: email, lastValidDay: DateTime.now()),
-            email: email),
-        isTrue,
-        reason: 'a code minted for today has to last the whole of today',
-      );
-      expect(() => PasswordReset.issueOwnerCode(
-          email: email, lastValidDay: DateTime.now().subtract(const Duration(days: 2))),
-          throwsArgumentError);
-      for (final made in ['ABCD-EFGH', '1234-5678', '0000-0000', 'ZZZZ-ZZZZ', '']) {
-        expect(PasswordReset.verifyOwnerCode(code: made, email: email), isFalse,
-            reason: '"$made" was accepted');
-      }
+    test('expired code is rejected', () async {
+      await makeAccount();
+      // Manually set an expired reset code using a direct DB update
+      final u = (await repo.activeUser())!;
+      final salt = base64Url.encode(List<int>.generate(16, (_) => 42));
+      final code = '123456';
+      final hash = AccountRepo.pwDigest(code, salt);
+      await AppDb.instance.db.update('users', {
+        'pw_reset_hash': hash,
+        'pw_reset_salt': salt,
+        'pw_reset_expires': nowMs() - 1000, // expired 1 second ago
+        'pw_reset_fails': 0,
+      }, where: 'id = ?', whereArgs: [u.id]);
+
+      final r = await repo.completePasswordReset(
+          email: email, code: code, newPassword: 'naya-password-9');
+      expect(r.failure, AuthFailure.badResetCode);
     });
 
-    test('every single-character change to a code breaks it', () async {
-      const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-      final code = PasswordReset.clean(PasswordReset.issueOwnerCode(
-          email: email, lastValidDay: DateTime.now().add(const Duration(days: 1))));
-      for (var i = 0; i < code.length; i++) {
-        final other = alphabet[(alphabet.indexOf(code[i]) + 7) % 32];
-        final edited = code.replaceRange(i, i + 1, other);
-        expect(PasswordReset.verifyOwnerCode(code: edited, email: email), isFalse,
-            reason: 'position $i could be edited');
-      }
-    });
+    test('code can only be used once', () async {
+      await makeAccount();
+      ResetMailer.mailer = _SpyMailer();
+      await repo.beginPasswordReset(email);
+      final mailer = ResetMailer.mailer as _SpyMailer;
+      final code = mailer.sent.first.code;
 
-    test('read-aloud mistakes are forgiven, because these are read aloud', () async {
-      final code = PasswordReset.issueOwnerCode(
-          email: email, lastValidDay: DateTime.now().add(const Duration(days: 1)));
-      final mangled = code.replaceAll('-', ' ').replaceAll('0', 'O').replaceAll('1', 'l');
-      expect(PasswordReset.verifyOwnerCode(code: mangled, email: email), isTrue);
-    });
+      // First use succeeds
+      final r1 = await repo.completePasswordReset(
+          email: email, code: code, newPassword: 'naya-password-9');
+      expect(r1.ok, isTrue);
 
-    test('a coupon is not a reset code and a reset code is not a coupon', () async {
-      // Domain separation. The same secret signs both, and the prefix inside the
-      // signature is the only thing keeping the two apart.
-      final reset = PasswordReset.issueOwnerCode(
-          email: email, lastValidDay: DateTime.now().add(const Duration(days: 1)));
-      expect(PasswordReset.verifyOwnerCode(code: reset, email: email), isTrue);
-      // Eight characters of a twelve-character coupon cannot become a reset.
-      expect(PasswordReset.verifyOwnerCode(code: 'ABCDEFGH', email: email), isFalse);
+      // Second use fails
+      final r2 = await repo.completePasswordReset(
+          email: email, code: code, newPassword: 'another-password-9');
+      expect(r2.failure, AuthFailure.badResetCode);
     });
   });
 

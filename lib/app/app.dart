@@ -183,11 +183,8 @@ Route<dynamic>? appRouteFor(RouteSettings s) {
       // Checkout cannot be reached without a quote — the price is never
       // recomputed on this screen, it is carried in.
       if (args is! PaymentQuote) return _bad(s, 'payment');
-      // Use direct UPI flow when backend is configured
-      if (AppConfig.hasBackend) {
-        return page<bool>(DirectCheckoutPage(quote: args), fullscreen: true);
-      }
-      return page<bool>(CheckoutPage(quote: args), fullscreen: true);
+      // Always use direct UPI checkout with GPay/PhonePe/Any UPI options
+      return page<bool>(DirectCheckoutPage(quote: args), fullscreen: true);
 
     // ---- the rest --------------------------------------------------------
     case Routes.reports:

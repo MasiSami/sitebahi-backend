@@ -25,8 +25,31 @@ import 'package:sitebahi/data/account_repo.dart';
 import 'package:sitebahi/data/auth_guard.dart';
 import 'package:sitebahi/services/cloud_ledger.dart';
 import 'package:sitebahi/services/password_reset.dart';
+import 'package:sitebahi/services/events_api.dart';
 
 import 'helpers.dart';
+
+/// Stands in for the backend that does not exist yet. `sent` is what a person
+/// would read out of their inbox.
+class _SpyMailer implements ResetMailer {
+  final List<({String email, String code})> sent = [];
+
+  /// Fails with something that is NOT a written sentence, standing in for a
+  /// socket error or a bug in a mailer somebody adds later.
+  bool refuse = false;
+
+  /// Fails with a message meant to be read, as `EndpointResetMailer` does. Only
+  /// this kind reaches [ResetStart.message].
+  EventsApiError? refuseWith;
+
+  @override
+  Future<void> send({required String email, required String code, required String appName}) async {
+    final written = refuseWith;
+    if (written != null) throw written;
+    if (refuse) throw StateError('no network');
+    sent.add((email: email, code: code));
+  }
+}
 
 void main() {
   useInMemoryDb();
@@ -319,13 +342,11 @@ void main() {
       for (var i = 0; i < 4; i++) {
         await repo.logInWithEmail(email: email, password: 'wrong$i');
       }
+      ResetMailer.mailer = _SpyMailer();
       final start = await repo.beginPasswordReset(email);
-      expect(start.route, ResetRoute.mailFailed);
-      // The owner's own code, minted the way scripts\make_reset.bat mints it. Used
-      // rather than the six-digit one because only that one's hash is stored, and a
-      // test has no more business recovering it than an attacker does.
-      final code = PasswordReset.issueOwnerCode(
-          email: email, lastValidDay: DateTime.now().toUtc().add(const Duration(days: 2)));
+      expect(start.route, ResetRoute.mailed);
+      final mailer = ResetMailer.mailer as _SpyMailer;
+      final code = mailer.sent.first.code;
       final done = await repo.completePasswordReset(
           email: email, code: code, newPassword: 'naya-password-2026');
       expect(done.ok, isTrue);

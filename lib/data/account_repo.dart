@@ -201,15 +201,11 @@ enum ResetRoute {
   /// A six-digit code went out by email. Only possible once a backend exists.
   mailed,
 
-  /// No mailer on this build. The code has to come from the owner, who mints it
-  /// with `scripts\make_reset.bat`. The account is ready to accept one.
-  askOwner,
-
   /// Nothing to reset — no account uses that address.
   noAccount,
 
   /// There is a mailer and it refused. Worth its own answer: "try again in a
-  /// minute" is true here and false for [askOwner].
+  /// minute" is true here.
   mailFailed,
 
   /// Too many reset codes asked for, for this address, too fast. Each request
@@ -886,14 +882,6 @@ class AccountRepo {
     if (rows.isEmpty) return const AuthResult.fail(AuthFailure.noAccount);
     final id = asStr(rows.first['id']);
 
-    // The owner's signed code first, and it stands on its own: it needs no stored
-    // row, which is what makes it work on a phone that has never been online.
-    if (PasswordReset.verifyOwnerCode(code: code, email: who)) {
-      final done = await setPassword(userId: id, password: newPassword);
-      if (done.ok) await _afterReset(id, 'owner');
-      return done.ok ? AuthResult.ok((await byId(id))!) : done;
-    }
-
     final hash = rows.first['pw_reset_hash'] as String?;
     final salt = rows.first['pw_reset_salt'] as String?;
     final expires = asIntOrNull(rows.first['pw_reset_expires']) ?? 0;
@@ -924,7 +912,7 @@ class AccountRepo {
         // The user will need to log in again to get a fresh token
       }
     }
-    await writeAudit(_d, userId: userId, action: 'auth.passwordReset', detail: via);
+    await writeAudit(_d, userId: userId, action: 'auth.passwordReset', detail: 'email');
     final u = await byId(userId);
     // A finished reset proves the person holds the address, so the counters that
     // were counting their failed guesses have nothing left to protect against.
