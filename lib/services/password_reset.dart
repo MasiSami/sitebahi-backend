@@ -65,16 +65,10 @@ class PasswordReset {
   /// Crockford base32 — no I, L, O or U, because these get read out loud.
   static const _alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-  static const _codeLength = 8; // 8 x 5 bits = 40
-  static const _dayBits = 16; // last valid day, as days since the UTC epoch
-  static const _sigBits = 24;
-
   static bool get hasPrivateSecret => _secret != 'sitebahi-offline-activation-v1';
 
   /// True when a code by email is possible on this build.
   static bool get canMail => ResetMailer.mailer != null;
-
-  // Owner code functionality removed - only email OTP reset is supported.
 
   static String normaliseEmail(String email) => email.trim().toLowerCase();
 
