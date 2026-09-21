@@ -7,6 +7,8 @@
 /// behind a screen's back.
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../core/config.dart';
@@ -206,8 +208,7 @@ class AppState extends ChangeNotifier {
   /// The JWT token from the backend, set at login and restored on boot.
   String? _sessionToken;
 
-  /// Returns the active backend JWT, or null if not authenticated with a
-  /// backend (phone/Google-only sign-in without a password).
+  /// Returns the active backend JWT for the email/password session.
   String? getSessionToken() => _sessionToken;
 
   // =========================================================================
@@ -258,7 +259,11 @@ class AppState extends ChangeNotifier {
     String? phone,
   }) async {
     final r = await accounts.signUpWithEmail(name: name, email: email, password: password, phone: phone);
-    if (r.ok) await afterSignIn();
+    if (r.ok) {
+      final token = await accounts.getAuthToken();
+      if (token != null) _sessionToken = token;
+      await afterSignIn();
+    }
     return r;
   }
 
@@ -274,20 +279,16 @@ class AppState extends ChangeNotifier {
     return r;
   }
 
-  /// Starts a forgotten-password reset. The answer says which of the two routes
-  /// is open on this build — a code by email, or a code from the owner.
+  /// Starts the server-issued email OTP password-recovery flow.
   Future<ResetStart> beginPasswordReset(String email) => accounts.beginPasswordReset(email);
 
-  /// Finishes it, and signs the person straight in: showing "password changed"
-  /// and then a login screen asks for the password they invented one second ago.
+  /// Finishes the email OTP recovery flow. The UI then returns to Login.
   Future<AuthResult> completePasswordReset({
     required String email,
     required String code,
     required String newPassword,
   }) async {
-    final r = await accounts.completePasswordReset(email: email, code: code, newPassword: newPassword);
-    if (r.ok) await afterSignIn();
-    return r;
+    return accounts.completePasswordReset(email: email, code: code, newPassword: newPassword);
   }
 
   /// For an account made before schema v6, which has no password to check. The
@@ -326,7 +327,10 @@ class AppState extends ChangeNotifier {
   Future<void> afterSignIn() async {
     await _loadIdentity();
     notifyListeners();
-    await _refreshAfterSignIn();
+    // Navigation depends only on identity. The dashboard's secondary reads are
+    // deliberately detached so neither a slow/bad local row nor a refresh error
+    // can keep the authenticated UI's loader spinning.
+    unawaited(_refreshAfterSignIn());
   }
 
   /// The three secondary loads, each allowed to fail without taking the other two
@@ -380,6 +384,7 @@ class AppState extends ChangeNotifier {
     user = null;
     subscription = null;
     entitlements = Entitlements.initial;
+    _sessionToken = null;
     _sites = const [];
     _totals = const {};
     _rates = const [];

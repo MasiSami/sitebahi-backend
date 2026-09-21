@@ -1,0 +1,9 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "github-actions",
+      "url": "https://github.com/MasiSami/sitebahi-backend/actions"
+    }
+  ]
+}

@@ -12,9 +12,6 @@ import 'package:provider/provider.dart';
 import 'app/app.dart';
 import 'app/state.dart';
 import 'services/events_api.dart';
-import 'services/password_reset.dart';
-import 'services/reset_mailer.dart';
-import 'services/backend_api.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,24 +23,6 @@ void main() {
   // drain in the background; with no endpoint compiled in it does nothing at
   // all, and either way it cannot delay the first frame or fail the launch.
   EventUpload.install();
-
-  // Which of the two forgotten-password routes this build offers, decided once,
-  // here, from whether there is an endpoint to ask.
-  //
-  // Set only when there is one, and deliberately so: `beginPasswordReset` reads
-  // this exact field to choose between "a code has been emailed to you" and "ask
-  // the owner for a code", and a mailer that is present but cannot possibly work
-  // would make it promise an email no endpoint was ever going to send. A build
-  // with no endpoint leaves it null and behaves exactly as every build before
-  // this one did — the WhatsApp route, which needs no network at all.
-  //
-  // Nothing is sent from here either. The object is inert until somebody taps
-  // Get code.
-  if (BackendApi.isConfigured) {
-    ResetMailer.mailer = const EndpointResetMailer();
-  } else if (EndpointResetMailer.isConfigured) {
-    ResetMailer.mailer = const EndpointResetMailer();
-  }
 
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,

@@ -90,9 +90,6 @@ class _CheckoutPageState extends State<CheckoutPage> with WidgetsBindingObserver
   String? _error;
   bool _busy = false;
 
-  // Direct UPI flow state
-  bool _upiLaunched = false;
-  bool _paymentConfirmed = false;
 
   /// Whether the owner's endpoint can actually open a payment page, as answered
   /// by the endpoint itself in [_init].

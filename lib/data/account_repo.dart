@@ -9,7 +9,6 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -21,8 +20,6 @@ import '../core/db.dart';
 import '../core/models.dart';
 import '../services/cloud_ledger.dart';
 import '../services/coupon_mint.dart';
-import '../services/events_api.dart';
-import '../services/password_reset.dart';
 import 'auth_guard.dart';
 
 class SettingsRepo {
@@ -97,7 +94,7 @@ class _BackendAuth {
   static bool get isConfigured =>
       _baseUrl.isNotEmpty && Uri.tryParse(_baseUrl)?.isScheme('https') == true;
 
-  static String get url => _baseUrl;
+  // baseUrl is intentionally private — exposed only through typed static helpers.
 
   /// Returns a JWT token string on success, or null on failure.
   static Future<String?> login({required String email, required String password}) async {
@@ -116,6 +113,47 @@ class _BackendAuth {
       return null;
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<String?> signup({required String name, required String email, required String password, String? phone}) async {
+    if (!isConfigured) return null;
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/api/auth/signup'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'name': name.trim(), 'email': email.toLowerCase().trim(), 'password': password, 'phone': phone?.trim()}),
+      ).timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) return null;
+      return (jsonDecode(response.body) as Map<String, dynamic>)['token'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> requestPasswordReset(String email) async => _postOk(
+        '/api/auth/password-reset/request',
+        {'email': email.toLowerCase().trim()},
+      );
+
+  static Future<bool> confirmPasswordReset({required String email, required String code, required String newPassword}) =>
+      _postOk('/api/auth/password-reset/confirm', {
+        'email': email.toLowerCase().trim(),
+        'code': code.trim(),
+        'newPassword': newPassword,
+      });
+
+  static Future<bool> _postOk(String path, Map<String, Object?> body) async {
+    if (!isConfigured) return false;
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl$path'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body),
+      ).timeout(const Duration(seconds: 30));
+      return response.statusCode == 200 && (jsonDecode(response.body) as Map<String, dynamic>)['ok'] == true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -465,8 +503,6 @@ class AccountRepo {
   // logged in error paths, and a hash has no business being in any of those.
 
   static const _pwRounds = 120000;
-  static const _resetWindow = Duration(minutes: 30);
-
   /// Deliberately loose. The address only has to be one the person can receive
   /// mail at; this app is in no position to judge whether a domain is real, and
   /// a regex that rejects a valid unusual address rejects a paying customer.
@@ -539,6 +575,14 @@ class AccountRepo {
           'for the timer.');
     }
 
+    String? backendToken;
+    if (_BackendAuth.isConfigured) {
+      backendToken = await _BackendAuth.signup(name: name, email: who, password: password, phone: phone);
+      if (backendToken == null) {
+        return const AuthResult.fail(AuthFailure.unknown, 'Could not create the online account. Check your connection and try again.');
+      }
+    }
+
     final salt = _newSalt();
     final t = nowMs();
     final user = UserAccount(
@@ -560,6 +604,7 @@ class AccountRepo {
       await writeAudit(tx, userId: user.id, action: 'auth.signup', detail: 'email');
     });
     await _settings.set(SKey.activeUserId, user.id);
+    if (backendToken != null) await _settings.setAuthToken(backendToken);
     await ensureSubscription(user.id);
     // A brand-new account starts with a clean sheet on the device counter too.
     // Without this, five people setting up their accounts on a shared tablet and
@@ -601,6 +646,15 @@ class AccountRepo {
   Future<AuthResult> logInWithEmail({required String email, required String password}) async {
     if (!validEmail(email)) return const AuthResult.fail(AuthFailure.invalidEmail);
     final who = normEmail(email);
+
+    // The production server is authoritative whenever it is configured. Verify
+    // there first, before changing the device session, then persist its JWT only
+    // after the local identity has also been activated.
+    String? backendToken;
+    if (_BackendAuth.isConfigured) {
+      backendToken = await _BackendAuth.login(email: who, password: password);
+      if (backendToken == null) return const AuthResult.fail(AuthFailure.wrongPassword);
+    }
 
     // Checked before the database is even read, and before any hashing: a device
     // serving a lockout must not be made to do 120,000 rounds of work per attempt,
@@ -676,10 +730,7 @@ class AccountRepo {
     await guard.clear(scope);
     await guard.clear(AuthGuard.deviceLogin);
     await _settings.set(SKey.activeUserId, id);
-    if (_BackendAuth.isConfigured) {
-      final token = await _BackendAuth.login(email: who, password: password);
-      if (token != null) await _settings.set(SKey.authToken, token);
-    }
+    if (backendToken != null) await _settings.setAuthToken(backendToken);
     await writeAudit(_d, userId: id, action: 'auth.login', detail: 'email');
     await ensureSubscription(id);
     final user = (await byId(id))!;
@@ -798,8 +849,7 @@ class AccountRepo {
   // stored code is hashed exactly like a password, so a stolen database file does
   // not hand over a live reset.
 
-  /// Starts a reset. Generates a six-digit code, keeps only its hash, and hands
-  /// the code to [ResetMailer.mailer] if there is one.
+  /// Starts the production server's six-digit email OTP reset.
   Future<ResetStart> beginPasswordReset(String email) async {
     final who = normEmail(email);
     final user = await byEmail(who);
@@ -818,53 +868,19 @@ class AccountRepo {
     final cap = await guard.record(AuthGuard.reset(who));
     if (cap.blocked) return ResetStart.tooMany(who, cap.waitSeconds);
 
-    final code = (100000 + _rand.nextInt(900000)).toString();
-    final salt = _newSalt();
-    await _d.update(
-      'users',
-      {
-        'pw_reset_hash': pwDigest(code, salt),
-        'pw_reset_salt': salt,
-        'pw_reset_expires': nowMs() + _resetWindow.inMilliseconds,
-        'pw_reset_fails': 0,
-      },
-      where: 'id = ?',
-      whereArgs: [user.id],
-    );
-    await writeAudit(_d, userId: user.id, action: 'auth.resetRequested');
-
-    final mailer = ResetMailer.mailer;
-    // No mailer configured – password reset not available without email OTP.
-    if (mailer == null) return ResetStart(ResetRoute.mailFailed, who, message: 'Password reset is unavailable because no email service is configured.');
-    try {
-      await mailer.send(email: who, code: code, appName: AppConfig.appName);
-      return ResetStart(ResetRoute.mailed, who);
-    } on EventsApiError catch (e) {
-      // The mailer's own sentence, passed through. It is the only thing that knows
-      // the difference between "three codes already went to that address, wait half
-      // an hour" and "the owner's email allowance for today is spent, go and ask
-      // them now" — opposite instructions that a bare route cannot tell apart.
-      //
-      // Typed, so only a message written to be read reaches a screen. A raw
-      // `SocketException: Failed host lookup ... errno = 11001` is not a sentence
-      // to put in front of a foreman, and `EventsApiError` is the one type in this
-      // app whose `toString` is guaranteed to be prose.
-      return ResetStart(ResetRoute.mailFailed, who, message: e.message);
-    } catch (_) {
-      // Said plainly rather than swallowed: "check your email" when no mail went
-      // out leaves somebody watching an inbox for half an hour. No message, so the
-      // screen uses its own wording — a mailer written later cannot make a
-      // forgotten password unrecoverable by throwing something unexpected.
-      return ResetStart(ResetRoute.mailFailed, who);
+    if (!_BackendAuth.isConfigured) {
+      return ResetStart(ResetRoute.mailFailed, who,
+          message: 'Password reset email is unavailable because the production backend is not configured.');
     }
+    if (!await _BackendAuth.requestPasswordReset(who)) {
+      return ResetStart(ResetRoute.mailFailed, who, message: 'Could not send the reset email. Try again shortly.');
+    }
+    await writeAudit(_d, userId: user.id, action: 'auth.resetRequested');
+    return ResetStart(ResetRoute.mailed, who);
   }
 
-  /// Finishes a reset with either code — the six digits from the email, or the
-  /// eight characters the owner minted. Both are bound to this one address.
-  ///
-  /// On success the person is signed in, because the alternative is showing a
-  /// success message and then a login screen asking for the password they have
-  /// just this second invented.
+  /// Finishes the server-verified email OTP reset. The caller returns to Login,
+  /// which exercises the new password through the normal JWT sign-in path.
   Future<AuthResult> completePasswordReset({
     required String email,
     required String code,
@@ -882,50 +898,19 @@ class AccountRepo {
     if (rows.isEmpty) return const AuthResult.fail(AuthFailure.noAccount);
     final id = asStr(rows.first['id']);
 
-    final hash = rows.first['pw_reset_hash'] as String?;
-    final salt = rows.first['pw_reset_salt'] as String?;
-    final expires = asIntOrNull(rows.first['pw_reset_expires']) ?? 0;
-    final fails = asIntOrNull(rows.first['pw_reset_fails']) ?? 0;
-    if (hash == null || salt == null || expires <= nowMs() || fails >= 5) {
+    if (!_BackendAuth.isConfigured ||
+        !await _BackendAuth.confirmPasswordReset(email: who, code: code, newPassword: newPassword)) {
       return const AuthResult.fail(AuthFailure.badResetCode);
     }
-    if (!_sameDigest(pwDigest(code.trim(), salt), hash)) {
-      await _d.update('users', {'pw_reset_fails': fails + 1}, where: 'id = ?', whereArgs: [id]);
-      return const AuthResult.fail(AuthFailure.badResetCode);
-    }
-
     final done = await setPassword(userId: id, password: newPassword);
-    if (done.ok) await _afterReset(id, 'email');
-    return done;
+    if (!done.ok) return done;
+    await writeAudit(_d, userId: id, action: 'auth.passwordReset', detail: 'email');
+    await guard.clear(AuthGuard.login(who));
+    await guard.clear(AuthGuard.reset(who));
+    await guard.clear(AuthGuard.deviceLogin);
+    return AuthResult.ok((await byId(id))!);
   }
 
-  /// Signs the person in and tells the owner's copy that a reset happened. The
-  /// event is worth recording: a burst of them is either a support problem or
-  /// somebody working through a list of addresses.
-  Future<void> _afterReset(String userId, String via) async {
-    await _settings.set(SKey.activeUserId, userId);
-    if (_BackendAuth.isConfigured) {
-      final u = await byId(userId);
-      if (u != null && u.email != null) {
-        // Re-authenticate with the new password to get a fresh token
-        // Note: we don't have the new password here, so we'll leave the old token
-        // The user will need to log in again to get a fresh token
-      }
-    }
-    await writeAudit(_d, userId: userId, action: 'auth.passwordReset', detail: 'email');
-    final u = await byId(userId);
-    // A finished reset proves the person holds the address, so the counters that
-    // were counting their failed guesses have nothing left to protect against.
-    // Leaving them set would mean somebody who just fixed their password still
-    // could not sign in with it.
-    final mail = u?.email;
-    if (mail != null && mail.isNotEmpty) {
-      await guard.clear(AuthGuard.login(mail));
-      await guard.clear(AuthGuard.reset(mail));
-    }
-    await guard.clear(AuthGuard.deviceLogin);
-    await _emit(CloudEventKind.login, u, accountId: userId, extra: {'via': 'reset-$via'});
-  }
 
   // ----- app lock ----------------------------------------------------------
   //

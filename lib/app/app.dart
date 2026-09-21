@@ -22,7 +22,6 @@ import '../features/admin/master_admin.dart';
 import '../features/alerts/alerts_page.dart';
 import '../features/auth/app_lock.dart';
 import '../features/auth/auth_page.dart';
-import '../features/billing/checkout_page.dart';
 import '../features/billing/direct_checkout_page.dart';
 import '../features/billing/plans_page.dart';
 import '../features/calc/calc_history_page.dart';

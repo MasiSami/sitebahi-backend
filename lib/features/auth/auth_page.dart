@@ -40,7 +40,6 @@ import '../../core/brand.dart';
 import '../../core/config.dart';
 import '../../core/theme.dart';
 import '../../data/account_repo.dart';
-import '../../services/password_reset.dart';
 import '../../ui/widgets.dart';
 
 // ---------------------------------------------------------------------------
@@ -96,6 +95,7 @@ class AuthPage extends StatefulWidget {
 
 class _AuthPageState extends State<AuthPage> {
   final _name = TextEditingController();
+  final _phone = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
@@ -138,6 +138,7 @@ class _AuthPageState extends State<AuthPage> {
   void dispose() {
     _tick?.cancel();
     _name.dispose();
+    _phone.dispose();
     _email.dispose();
     _password.dispose();
     _confirm.dispose();
@@ -207,6 +208,10 @@ class _AuthPageState extends State<AuthPage> {
         _fail('The two passwords do not match.');
         return;
       }
+      if (_mode == _Mode.signup && !AccountRepo.validPhone(_phone.text)) {
+        _fail('Enter a valid 10-digit mobile number.');
+        return;
+      }
     } else if (password.isEmpty) {
       _fail('Enter your password.');
       return;
@@ -224,7 +229,7 @@ class _AuthPageState extends State<AuthPage> {
       r = _adopting
           ? await app.adoptPassword(email: email, password: password)
           : _mode == _Mode.signup
-              ? await app.signUpWithEmail(name: _name.text.trim(), email: email, password: password)
+              ? await app.signUpWithEmail(name: _name.text.trim(), phone: _phone.text.trim(), email: email, password: password)
               : await app.logInWithEmail(email: email, password: password);
     } catch (e) {
       // A spinner that never stops is the worst way for this screen to fail: the
@@ -238,16 +243,12 @@ class _AuthPageState extends State<AuthPage> {
       return;
     }
     if (!mounted) return;
-    // On success the router rebuilds from AppState.landing — nothing to push.
-    // `_busy` is deliberately left true on that path: this screen is about to be
-    // replaced, and clearing it would flash an enabled button first.
+    // AppState has already restored identity and notified the router. Do not run
+    // post-login work a second time here: the duplicate await was the source of
+    // the real-device infinite spinner when a secondary refresh stalled.
     if (r.ok) {
-      await app.afterSignIn();
       if (!mounted) return;
-      // Navigate immediately - the router rebuilds from AppState.landing
-      if (mounted) {
-        setState(() => _busy = false);
-      }
+      setState(() => _busy = false);
       return;
     }
 
@@ -366,9 +367,8 @@ class _AuthPageState extends State<AuthPage> {
         Text(blurb, style: th.textTheme.bodySmall),
         Gap.l,
 
-        // Sign-up asks in this order on purpose: who you are, the password you
-        // will type from now on, then the address it belongs to. The address goes
-        // last because it is the one field people pause over.
+        // The account form follows the product contract exactly: name, mobile,
+        // password, confirmation, then the email used for sign-in.
         if (signup && !_adopting) ...[
           SbField(
             controller: _name,
@@ -377,6 +377,14 @@ class _AuthPageState extends State<AuthPage> {
             icon: Icons.person_outline_rounded,
             autofocus: true,
             capitalization: TextCapitalization.words,
+          ),
+          Gap.m,
+          SbField(
+            controller: _phone,
+            label: 'Mobile Number',
+            hint: '9876543210',
+            icon: Icons.phone_outlined,
+            keyboardType: TextInputType.phone,
           ),
           Gap.m,
           SbPasswordField(
@@ -474,8 +482,12 @@ class _AuthPageState extends State<AuthPage> {
       MaterialPageRoute(builder: (_) => ForgotPasswordPage(email: _email.text.trim())),
     );
     if (!mounted || done != true) return;
-    // A finished reset signs the person in, so there is nothing to say here —
-    // AppState.landing has already moved the router on.
+    setState(() {
+      _mode = _Mode.login;
+      _password.clear();
+      _confirm.clear();
+      _error = 'Password changed. Log in with your new password.';
+    });
   }
 }
 
@@ -983,10 +995,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           onPressed: _busy ? null : _finish,
           child: _busy ? const _Spinner() : const Text('Set password and log in'),
         ),
-        // Only offered when there is a mailer to ask again. With no mailer the
-        // reset is simply unavailable, so a button here would promise something
-        // this build cannot do.
-        if (PasswordReset.canMail) ...[
+        if (_route == ResetRoute.mailed || _route == ResetRoute.mailFailed) ...[
           Gap.s,
           TextButton(
             onPressed: _busy ? null : () => _start(again: true),

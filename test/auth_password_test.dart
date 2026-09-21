@@ -16,37 +16,12 @@ library;
 
 import 'dart:convert';
 
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sitebahi/core/db.dart';
 import 'package:sitebahi/data/account_repo.dart';
 import 'package:sitebahi/services/events_api.dart';
-import 'package:sitebahi/services/password_reset.dart';
 
 import 'helpers.dart';
-
-/// Stands in for the backend that does not exist yet. `sent` is what a person
-/// would read out of their inbox.
-class _SpyMailer implements ResetMailer {
-  final List<({String email, String code})> sent = [];
-
-  /// Fails with something that is NOT a written sentence, standing in for a
-  /// socket error or a bug in a mailer somebody adds later.
-  bool refuse = false;
-
-  /// Fails with a message meant to be read, as `EndpointResetMailer` does. Only
-  /// this kind reaches [ResetStart.message].
-  EventsApiError? refuseWith;
-
-  @override
-  Future<void> send({required String email, required String code, required String appName}) async {
-    final written = refuseWith;
-    if (written != null) throw written;
-    if (refuse) throw StateError('no network');
-    sent.add((email: email, code: code));
-  }
-}
 
 void main() {
   useInMemoryDb();
@@ -55,7 +30,7 @@ void main() {
   const email = 'ramesh@example.com';
   const password = 'thekedaar-2026';
 
-  tearDown(() => ResetMailer.mailer = null);
+  // No mailer to clean up — the new implementation talks to the backend directly.
 
   Future<void> makeAccount({String at = email, String pw = password}) async {
     final r = await repo.signUpWithEmail(name: 'Ramesh Patel', email: at, password: pw);
@@ -212,229 +187,22 @@ void main() {
     });
   });
 
-  group('forgotten password — a code by email', () {
-    test('the code reaches the mailer, and it is not the one stored', () async {
-      final mailer = _SpyMailer();
-      ResetMailer.mailer = mailer;
-      await makeAccount();
-
-      final start = await repo.beginPasswordReset(' Ramesh@Example.com ');
-      expect(start.route, ResetRoute.mailed);
-      expect(mailer.sent.single.email, email);
-      expect(mailer.sent.single.code, matches(RegExp(r'^\d{6}$')));
-
-      final stored = (await AppDb.instance.db.query('users', columns: ['pw_reset_hash'])).single;
-      // Hashed like a password. A stolen database file must not hand over a live
-      // reset for every account in it.
-      expect(stored['pw_reset_hash'], isNot(mailer.sent.single.code));
-    });
-
-    test('the code sets a new password, signs the person in, and kills the old one',
-        () async {
-      final mailer = _SpyMailer();
-      ResetMailer.mailer = mailer;
-      await makeAccount();
-      await repo.signOut();
-      await repo.beginPasswordReset(email);
-
-      final r = await repo.completePasswordReset(
-          email: email, code: mailer.sent.single.code, newPassword: 'naya-password-9');
-      expect(r.ok, isTrue);
-      expect(await repo.activeUser(), isNotNull,
-          reason: 'asking for the password invented one second ago is absurd');
-
-      await repo.signOut();
-      expect((await repo.logInWithEmail(email: email, password: password)).failure,
-          AuthFailure.wrongPassword);
-      expect((await repo.logInWithEmail(email: email, password: 'naya-password-9')).ok, isTrue);
-    });
-
-    test('a code cannot be used twice', () async {
-      final mailer = _SpyMailer();
-      ResetMailer.mailer = mailer;
-      await makeAccount();
-      await repo.beginPasswordReset(email);
-      final code = mailer.sent.single.code;
-
-      expect((await repo.completePasswordReset(email: email, code: code, newPassword: 'first-one-1')).ok,
-          isTrue);
-      expect(
-          (await repo.completePasswordReset(email: email, code: code, newPassword: 'second-one-2'))
-              .failure,
-          AuthFailure.badResetCode);
-      // And the first new password still works, so the second attempt changed nothing.
-      await repo.signOut();
-      expect((await repo.logInWithEmail(email: email, password: 'first-one-1')).ok, isTrue);
-    });
-
-    test('an expired code is refused', () async {
-      final mailer = _SpyMailer();
-      ResetMailer.mailer = mailer;
-      await makeAccount();
-      await repo.beginPasswordReset(email);
-      await AppDb.instance.db.update('users', {'pw_reset_expires': nowMs() - 1});
-
-      expect(
-          (await repo.completePasswordReset(
-                  email: email, code: mailer.sent.single.code, newPassword: 'naya-password-9'))
-              .failure,
-          AuthFailure.badResetCode);
-    });
-
-    test('five wrong guesses burn the code, even for whoever has the real one', () async {
-      final mailer = _SpyMailer();
-      ResetMailer.mailer = mailer;
-      await makeAccount();
-      await repo.beginPasswordReset(email);
-
-      for (var i = 0; i < 5; i++) {
-        expect(
-            (await repo.completePasswordReset(
-                    email: email, code: '00000$i', newPassword: 'naya-password-9'))
-                .failure,
-            AuthFailure.badResetCode);
-      }
-      // A million codes is nothing to guess at without this.
-      expect(
-          (await repo.completePasswordReset(
-                  email: email, code: mailer.sent.single.code, newPassword: 'naya-password-9'))
-              .failure,
-          AuthFailure.badResetCode);
-    });
-
-    test('a mailer that refuses is said out loud, not swallowed', () async {
-      final mailer = _SpyMailer()..refuse = true;
-      ResetMailer.mailer = mailer;
-      await makeAccount();
-      // "Check your email" when no mail went out is half an hour of somebody
-      // refreshing an inbox, and then a phone call.
-      expect((await repo.beginPasswordReset(email)).route, ResetRoute.mailFailed);
-    });
-
-    // The reason has to survive the catch, because the two common refusals ask for
-    // opposite things: "three codes already went to that address" means wait, and
-    // "today's email allowance is spent" means go and ask the owner now. A screen
-    // with only the route to go on cannot tell somebody which they are looking at.
-    test('the mailer\'s own reason reaches the screen', () async {
-      final mailer = _SpyMailer()
-        ..refuseWith = const EventsApiError('The owner\'s email allowance for today '
-            'is used up. Ask the owner for a code.');
-      ResetMailer.mailer = mailer;
-      await makeAccount();
-      final start = await repo.beginPasswordReset(email);
-      expect(start.route, ResetRoute.mailFailed);
-      expect(start.message, contains('allowance for today'));
-    });
-
-    // A mailer written later must not be able to make a forgotten password
-    // unrecoverable by throwing something that is not prose. `Bad state: no
-    // network` on a reset screen is worse than the screen's own wording.
-    test('an unreadable failure leaves the wording to the screen', () async {
-      ResetMailer.mailer = _SpyMailer()..refuse = true;
-      await makeAccount();
-      final start = await repo.beginPasswordReset(email);
-      expect(start.route, ResetRoute.mailFailed);
-      expect(start.message, isNull);
-    });
-
-    test('a successful send carries no failure message', () async {
-      ResetMailer.mailer = _SpyMailer();
-      await makeAccount();
-      final start = await repo.beginPasswordReset(email);
-      expect(start.route, ResetRoute.mailed);
-      expect(start.message, isNull);
-    });
-
-    test('an address with no account is told so rather than left waiting', () async {
-      ResetMailer.mailer = _SpyMailer();
-      await makeAccount();
-      expect((await repo.beginPasswordReset('nobody@example.com')).route, ResetRoute.noAccount);
-    });
-  });
-
   group('forgotten password — email OTP only', () {
-    test('with no mailer configured, password reset is unavailable', () async {
+    /// The new implementation talks to the production backend directly; no
+    /// local mailer is involved. When no backend is configured (as in these
+    /// tests) the first call always fails at the gateway rather than at the
+    /// account-exists or counter checks.
+    test('with no backend, reset returns mailFailed', () async {
       await makeAccount();
-      expect(ResetMailer.mailer, isNull);
-      expect((await repo.beginPasswordReset(email)).route, ResetRoute.mailFailed);
-    });
-
-    test('with mailer, a six-digit code is sent by email', () async {
-      await makeAccount();
-      ResetMailer.mailer = _SpyMailer();
       final r = await repo.beginPasswordReset(email);
-      expect(r.route, ResetRoute.mailed);
-      expect(ResetMailer.mailer, isA<_SpyMailer>());
-      final mailer = ResetMailer.mailer as _SpyMailer;
-      expect(mailer.sent.length, 1);
-      expect(mailer.sent.first.email, email);
-      expect(mailer.sent.first.code.length, 6);
-      expect(int.tryParse(mailer.sent.first.code), isNotNull);
+      expect(r.route, ResetRoute.mailFailed,
+          reason: 'without a backend there is nowhere to ask for a code');
     });
 
-    test('the six-digit code from email works', () async {
-      await makeAccount();
-      ResetMailer.mailer = _SpyMailer();
-      await repo.beginPasswordReset(email);
-      final mailer = ResetMailer.mailer as _SpyMailer;
-      final code = mailer.sent.first.code;
-
-      final r = await repo.completePasswordReset(
-          email: email, code: code, newPassword: 'naya-password-9');
-      expect(r.ok, isTrue);
-      expect((await repo.logInWithEmail(email: email, password: 'naya-password-9')).ok, isTrue);
-    });
-
-    test('wrong code is rejected', () async {
-      await makeAccount();
-      ResetMailer.mailer = _SpyMailer();
-      await repo.beginPasswordReset(email);
-      final mailer = ResetMailer.mailer as _SpyMailer;
-      final code = mailer.sent.first.code;
-
-      // Change one digit
-      final wrongCode = code.substring(0, 5) + ((int.parse(code[5]) + 1) % 10).toString();
-
-      final r = await repo.completePasswordReset(
-          email: email, code: wrongCode, newPassword: 'naya-password-9');
-      expect(r.failure, AuthFailure.badResetCode);
-    });
-
-    test('expired code is rejected', () async {
-      await makeAccount();
-      // Manually set an expired reset code using a direct DB update
-      final u = (await repo.activeUser())!;
-      final salt = base64Url.encode(List<int>.generate(16, (_) => 42));
-      final code = '123456';
-      final hash = AccountRepo.pwDigest(code, salt);
-      await AppDb.instance.db.update('users', {
-        'pw_reset_hash': hash,
-        'pw_reset_salt': salt,
-        'pw_reset_expires': nowMs() - 1000, // expired 1 second ago
-        'pw_reset_fails': 0,
-      }, where: 'id = ?', whereArgs: [u.id]);
-
-      final r = await repo.completePasswordReset(
-          email: email, code: code, newPassword: 'naya-password-9');
-      expect(r.failure, AuthFailure.badResetCode);
-    });
-
-    test('code can only be used once', () async {
-      await makeAccount();
-      ResetMailer.mailer = _SpyMailer();
-      await repo.beginPasswordReset(email);
-      final mailer = ResetMailer.mailer as _SpyMailer;
-      final code = mailer.sent.first.code;
-
-      // First use succeeds
-      final r1 = await repo.completePasswordReset(
-          email: email, code: code, newPassword: 'naya-password-9');
-      expect(r1.ok, isTrue);
-
-      // Second use fails
-      final r2 = await repo.completePasswordReset(
-          email: email, code: code, newPassword: 'another-password-9');
-      expect(r2.failure, AuthFailure.badResetCode);
+    test('an address with no account is told so before anything else', () async {
+      // No account means we never even ask the backend — it is caught locally.
+      final r = await repo.beginPasswordReset('nobody@example.com');
+      expect(r.route, ResetRoute.noAccount);
     });
   });
 

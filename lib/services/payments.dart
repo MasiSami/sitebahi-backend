@@ -1,7 +1,6 @@
 /// Payment plumbing — UPI intents, the copy-the-id route, and the gateway seam.
 ///
-/// Two routes exist, and which of them a build has decides whether a purchase
-/// finishes by itself or waits for the owner:
+/// Payment helpers for the legacy local checkout and UPI launcher.
 ///
 ///  * **Gateway checkout** ([AutoPayGateway]) — the owner's endpoint creates a
 ///    hosted payment page, the payer pays on it by card, UPI, net banking or
@@ -11,12 +10,8 @@
 ///    actually see the money. Available in any build that has an events
 ///    endpoint whose script has gateway keys; needs no rebuild to switch on.
 ///  * **UPI direct** — money moves from the payer's UPI app straight into the
-///    owner's bank account. No gateway, no commission, works with Google Pay,
-///    PhonePe, Paytm, any other UPI app, or the id pasted in by hand. Nothing
-///    but that bank learns it arrived, so the payer types the 12-digit UTR and
-///    the payment sits at `pending_verification` until the owner confirms it
-///    with an activation code. Pro is never granted on the strength of "I opened
-///    the app". This is the fallback, and it is always on screen.
+///    owner's bank account. The active backend checkout submits the completed
+///    payment for Telegram verification; it never asks the payer for a UTR.
 ///
 /// Everything about the destination comes from [PaySetup], which is fixed when
 /// the binary is built and cannot be edited from any screen.
@@ -50,6 +45,9 @@ export 'activation.dart';
 export 'pay_gateway.dart' show PayGateway, PayLink, PayLinkState, PayLinkStatus;
 /// Which UPI app to hand the intent to. `any` uses the generic `upi://` scheme
 /// and lets the OS show the chooser.
+///
+/// The `scheme` field is kept for the manifest's `<queries>` block and for
+/// tests, but is no longer used to build the URI — see [UpiDirectGateway.uri].
 enum UpiApp {
   any('any', 'Any UPI app', 'upi'),
   gpay('gpay', 'Google Pay', 'tez'),
@@ -186,6 +184,15 @@ class UpiDirectGateway {
 
   /// Builds the NPCI deep link. The reference id is the payment row id so a
   /// bank statement can be matched back to a row in `payments`.
+  ///
+  /// Every app gets the same `upi://pay?...` URI. The per-app `tez://` and
+  /// `phonepe://` schemes this used to carry are what put "No UPI app in this
+  /// device" on a phone that had Google Pay installed: those schemes are the
+  /// apps' own old package names, and a scheme an app does not register under
+  /// is one the package manager will not resolve to it. The standard UPI
+  /// intent is the same for all of them, and the chooser shows whichever the
+  /// person has. Picking one scheme per app also made the "Any UPI app" button
+  /// a duplicate of the Google Pay button rather than a third option.
   Uri uri({
     required int amountPaise,
     required String reference,
@@ -193,9 +200,8 @@ class UpiDirectGateway {
     UpiApp app = UpiApp.any,
   }) =>
       Uri(
-        scheme: app.scheme,
-        host: app == UpiApp.any ? 'pay' : (app == UpiApp.gpay ? 'upi' : 'pay'),
-        path: app == UpiApp.gpay ? '/pay' : null,
+        scheme: 'upi',
+        host: 'pay',
         queryParameters: {
           'pa': setup.vpa,
           'pn': setup.payeeName.isEmpty ? AppConfig.appName : setup.payeeName,

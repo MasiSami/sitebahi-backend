@@ -47,15 +47,15 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
   bool _busy = false;
   bool _paymentInitiated = false;
   Timer? _pollTimer;
+  late final String _requestId =
+      'r${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${quote.months}';
 
   PaymentQuote get quote => widget.quote;
   AppState get app => context.read<AppState>();
 
   String get _backendUrl => AppConfig.backendUrl;
 
-  String? _getAuthToken() {
-    return app.pref('auth_token');
-  }
+  String? _getAuthToken() => app.getSessionToken();
 
   @override
   void initState() {
@@ -204,9 +204,8 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
         headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
         body: jsonEncode({
           'planId': 'pro',
-          'planName': 'SITEBAHI Pro',
           'months': quote.months,
-          'amountPaise': quote.payablePaise,
+          'requestId': _requestId,
         }),
       ).timeout(const Duration(seconds: 30));
 
@@ -340,7 +339,7 @@ class _DirectCheckoutPageState extends State<DirectCheckoutPage> {
               Gap.s,
               _CopyRow(label: 'UPI ID', value: setup.vpa, onCopy: () => _copy(setup.vpa)),
               Gap.s,
-              _CopyRow(label: 'Amount', value: Fmt.money(quote.payablePaise), onCopy: () => _copy('${(quote.payablePaise / 100).toStringAsFixed(2)}')),
+              _CopyRow(label: 'Amount', value: Fmt.money(quote.payablePaise), onCopy: () => _copy(Fmt.money(quote.payablePaise))),
             ],
           ],
 
@@ -546,7 +545,7 @@ class _PaymentMethodButton extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(vertical: 14),
         foregroundColor: color,
-        side: BorderSide(color: color.withOpacity(0.3)),
+        side: BorderSide(color: color.withValues(alpha: 0.3)),
       ),
     );
   }

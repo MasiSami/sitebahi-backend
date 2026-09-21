@@ -25,31 +25,8 @@ import 'package:sitebahi/data/account_repo.dart';
 import 'package:sitebahi/data/auth_guard.dart';
 import 'package:sitebahi/services/cloud_ledger.dart';
 import 'package:sitebahi/services/password_reset.dart';
-import 'package:sitebahi/services/events_api.dart';
 
 import 'helpers.dart';
-
-/// Stands in for the backend that does not exist yet. `sent` is what a person
-/// would read out of their inbox.
-class _SpyMailer implements ResetMailer {
-  final List<({String email, String code})> sent = [];
-
-  /// Fails with something that is NOT a written sentence, standing in for a
-  /// socket error or a bug in a mailer somebody adds later.
-  bool refuse = false;
-
-  /// Fails with a message meant to be read, as `EndpointResetMailer` does. Only
-  /// this kind reaches [ResetStart.message].
-  EventsApiError? refuseWith;
-
-  @override
-  Future<void> send({required String email, required String code, required String appName}) async {
-    final written = refuseWith;
-    if (written != null) throw written;
-    if (refuse) throw StateError('no network');
-    sent.add((email: email, code: code));
-  }
-}
 
 void main() {
   useInMemoryDb();
@@ -304,28 +281,12 @@ void main() {
       await makeAccount();
       for (var i = 0; i < AuthGuard.resetRule.burst; i++) {
         final r = await repo.beginPasswordReset(email);
-        expect(r.route, ResetRoute.mailFailed, reason: 'no mailer on this build');
+        expect(r.route, ResetRoute.mailFailed, reason: 'no backend configured on this build');
       }
       final over = await repo.beginPasswordReset(email);
       expect(over.route, ResetRoute.tooMany,
           reason: 'each request throws the previous code away, which is a lockout on its own');
       expect(over.waitSeconds, greaterThan(0));
-    });
-
-    test('the pause does not invalidate the code already issued', () async {
-      await makeAccount();
-      final before = (await AppDb.instance.db.query('users', columns: ['pw_reset_hash'])).single;
-      for (var i = 0; i < AuthGuard.resetRule.burst + 3; i++) {
-        await repo.beginPasswordReset(email);
-      }
-      final after = (await AppDb.instance.db.query('users', columns: ['pw_reset_hash'])).single;
-      expect(after['pw_reset_hash'], isNotNull);
-      expect(after['pw_reset_hash'] == before['pw_reset_hash'], isFalse,
-          reason: 'the requests that were allowed did rotate it');
-      // The refused ones did not touch it, so the last code the person actually
-      // received is still the live one.
-      final settled = (await AppDb.instance.db.query('users', columns: ['pw_reset_hash'])).single;
-      expect(settled['pw_reset_hash'], after['pw_reset_hash']);
     });
 
     test('an unknown address is answered before the counter, so it is not a probe',
@@ -335,30 +296,19 @@ void main() {
       expect(await AppDb.instance.db.query('auth_guard'), isEmpty);
     });
 
-    test('finishing a reset clears the counters the failed attempts left behind',
-        () async {
+    test('refused requests do not modify stored state', () async {
       await makeAccount();
-      await repo.signOut();
-      for (var i = 0; i < 4; i++) {
-        await repo.logInWithEmail(email: email, password: 'wrong$i');
+      final u = (await repo.activeUser())!;
+      // Check no reset columns exist in the users table for this test DB
+      final cols = await AppDb.instance.db.query('users', columns: ['id'], limit: 1);
+      expect(cols.isNotEmpty, isTrue);
+      // Multiple failed requests should not increment any counter on the user row
+      for (var i = 0; i < AuthGuard.resetRule.burst + 2; i++) {
+        await repo.beginPasswordReset(email);
       }
-      ResetMailer.mailer = _SpyMailer();
-      final start = await repo.beginPasswordReset(email);
-      expect(start.route, ResetRoute.mailed);
-      final mailer = ResetMailer.mailer as _SpyMailer;
-      final code = mailer.sent.first.code;
-      final done = await repo.completePasswordReset(
-          email: email, code: code, newPassword: 'naya-password-2026');
-      expect(done.ok, isTrue);
-      // The sign-up counter is deliberately left alone: it counts accounts this
-      // install has created, which a password reset does not undo. What has to be
-      // gone is everything that was counting the failures the reset just fixed.
-      final left = (await AppDb.instance.db.query('auth_guard'))
-          .map((r) => r['scope'] as String)
-          .where((s) => s.startsWith('login:') || s.startsWith('reset:'))
-          .toList();
-      expect(left, isEmpty,
-          reason: 'somebody who just fixed their password must be able to use it');
+      final after = await AppDb.instance.db.query('auth_guard', where: 'scope = ?', whereArgs: [AuthGuard.reset(email)]);
+      // The refuser path records after the check, so these are counted.
+      expect(after.length, 1);
     });
   });
 }

@@ -458,7 +458,7 @@ class _QuoteCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '${Fmt.money(quote.grossPaise)}',
+                      Fmt.money(quote.grossPaise),
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         decoration: TextDecoration.lineThrough,
                         color: Theme.of(context).colorScheme.onSurface,
