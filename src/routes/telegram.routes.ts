@@ -73,6 +73,7 @@ router.post('/callback', express.json(), async (req: express.Request, res: expre
 async function handleApprove(paymentId: string, adminTelegramId: string) {
   try {
     const result = await approvePayment(paymentId, `telegram_${adminTelegramId}`);
+    if (!result.changed) return;
 
     await prisma.auditLog.create({
       data: {
@@ -117,7 +118,8 @@ async function handleKeepPending(paymentId: string, adminTelegramId: string) {
 
 async function handleReject(paymentId: string, adminTelegramId: string) {
   try {
-    await rejectPayment(paymentId, `telegram_${adminTelegramId}`, 'Rejected via Telegram');
+    const result = await rejectPayment(paymentId, `telegram_${adminTelegramId}`, 'Rejected via Telegram');
+    if (!result.changed) return;
 
     await prisma.auditLog.create({
       data: {

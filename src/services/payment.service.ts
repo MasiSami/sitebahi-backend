@@ -8,27 +8,45 @@ export interface CreateOrderInput {
   planName: string;
   months: number;
   amountPaise: number;
+  requestId: string;
   email?: string;
   name?: string;
 }
 
 export async function createOrder(input: CreateOrderInput) {
-  const { userId, planId, planName, months, amountPaise, email, name } = input;
-  const referenceId = `SB_${userId}_${planId}_${Date.now()}`;
+  const { userId, planId, planName, months, amountPaise, requestId, email, name } = input;
+  // The client keeps this random request id through retries. A deterministic
+  // reference makes order creation safely idempotent without trusting a price.
+  const referenceId = `SB_${userId}_${planId}_${requestId}`;
 
-  const order = await prisma.order.create({
-    data: {
-      id: uuidv4(),
-      userId,
-      planId,
-      planName,
-      amountPaise,
-      currency: 'INR',
-      referenceId,
-      status: 'PENDING',
-      metadata: { months, email, name },
-    },
-  });
+  const existing = await prisma.order.findUnique({ where: { referenceId } });
+  if (existing) {
+    if (existing.userId !== userId) throw new Error('Order reference is not available');
+    return { orderId: existing.id, referenceId, amountPaise: existing.amountPaise };
+  }
+
+  let order;
+  try {
+    order = await prisma.order.create({
+      data: {
+        id: uuidv4(),
+        userId,
+        planId,
+        planName,
+        amountPaise,
+        currency: 'INR',
+        referenceId,
+        status: 'PENDING',
+        metadata: { months, email, name },
+      },
+    });
+  } catch (error: any) {
+    // A concurrent retry can win the unique-reference race. Return its order.
+    if (error?.code !== 'P2002') throw error;
+    const concurrent = await prisma.order.findUnique({ where: { referenceId } });
+    if (!concurrent || concurrent.userId !== userId) throw error;
+    return { orderId: concurrent.id, referenceId, amountPaise: concurrent.amountPaise };
+  }
 
   return { orderId: order.id, referenceId, amountPaise: order.amountPaise };
 }
@@ -42,28 +60,38 @@ export async function submitPaymentConfirmation(orderId: string, userId: string)
     throw new Error('Order not found or unauthorized');
   }
 
-  // Check if already pending verification
-  const existing = await prisma.payment.findFirst({
-    where: { referenceId: order.referenceId, status: 'PENDING_VERIFICATION' },
-  });
+  // One payment row is allowed for one order reference, across every retry.
+  const existing = await prisma.payment.findUnique({ where: { referenceId: order.referenceId } });
   if (existing) {
-    return { success: true, message: 'Already pending verification', paymentId: existing.id };
+    return {
+      success: true,
+      message: existing.status === 'PENDING_VERIFICATION' ? 'Already pending verification' : 'Payment already submitted',
+      paymentId: existing.id,
+    };
   }
 
-  // Create payment attempt
-  const payment = await prisma.payment.create({
-    data: {
-      id: uuidv4(),
-      userId,
-      referenceId: order.referenceId,
-      amountPaise: order.amountPaise,
-      gateway: 'direct_upi',
-      status: 'PENDING_VERIFICATION',
-      confirmedAt: new Date(),
-      idempotencyKey: `confirm_${orderId}_${userId}`,
-      metadata: { orderPlan: order.planName, months: (order.metadata as any)?.months },
-    },
-  });
+  let payment;
+  try {
+    payment = await prisma.payment.create({
+      data: {
+        id: uuidv4(),
+        userId,
+        referenceId: order.referenceId,
+        amountPaise: order.amountPaise,
+        gateway: 'direct_upi',
+        status: 'PENDING_VERIFICATION',
+        confirmedAt: new Date(),
+        idempotencyKey: `confirm_${orderId}_${userId}`,
+        orderId: order.id,
+        metadata: { orderPlan: order.planName, months: (order.metadata as any)?.months },
+      },
+    });
+  } catch (error: any) {
+    if (error?.code !== 'P2002') throw error;
+    const concurrent = await prisma.payment.findUnique({ where: { referenceId: order.referenceId } });
+    if (!concurrent) throw error;
+    return { success: true, message: 'Already submitted', paymentId: concurrent.id };
+  }
 
   // Update order status
   await prisma.order.update({
@@ -82,10 +110,10 @@ export async function submitPaymentConfirmation(orderId: string, userId: string)
     },
   });
 
-  // Get user info for WhatsApp notification
+  // Get user info for payment notification
   const user = await prisma.user.findUnique({ where: { id: userId } });
 
-  // Send WhatsApp notification to admin (if configured)
+  // Send Telegram notification to admin (if configured)
   await sendPaymentVerificationNotification({
     paymentId: payment.id,
     orderId,
@@ -103,15 +131,16 @@ export async function submitPaymentConfirmation(orderId: string, userId: string)
 export async function approvePayment(paymentId: string, adminId: string) {
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
   if (!payment) throw new Error('Payment not found');
-  if (payment.status === 'PAID') return { success: true, message: 'Already paid' };
+  if (payment.status === 'PAID') return { success: true, changed: false, message: 'Already paid' };
   if (payment.status !== 'PENDING_VERIFICATION') throw new Error('Invalid payment state');
 
   // Atomic update
-  await prisma.$transaction(async (tx: any) => {
-    await tx.payment.update({
-      where: { id: paymentId },
+  const changed = await prisma.$transaction(async (tx: any) => {
+    const changed = await tx.payment.updateMany({
+      where: { id: paymentId, status: 'PENDING_VERIFICATION' },
       data: { status: 'PAID', verifiedAt: new Date(), approvedBy: adminId },
     });
+    if (changed.count !== 1) return false;
 
     // Update order
     await tx.order.updateMany({
@@ -151,21 +180,24 @@ export async function approvePayment(paymentId: string, adminId: string) {
         detail: JSON.stringify({ paymentId, userId: payment.userId }),
       },
     });
+    return true;
   });
 
-  return { success: true };
+  return { success: true, changed };
 }
 
 export async function rejectPayment(paymentId: string, adminId: string, reason?: string) {
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
   if (!payment) throw new Error('Payment not found');
+  if (payment.status === 'REJECTED') return { success: true, changed: false, message: 'Already rejected' };
   if (payment.status !== 'PENDING_VERIFICATION') throw new Error('Invalid payment state');
 
-  await prisma.$transaction(async (tx: any) => {
-    await tx.payment.update({
-      where: { id: paymentId },
+  const changed = await prisma.$transaction(async (tx: any) => {
+    const changed = await tx.payment.updateMany({
+      where: { id: paymentId, status: 'PENDING_VERIFICATION' },
       data: { status: 'REJECTED', rejectedAt: new Date(), rejectedBy: adminId, rejectionReason: reason },
     });
+    if (changed.count !== 1) return false;
 
     await tx.order.updateMany({
       where: { referenceId: payment.referenceId, status: 'PAYMENT_RECEIVED' },
@@ -181,18 +213,20 @@ export async function rejectPayment(paymentId: string, adminId: string, reason?:
         detail: JSON.stringify({ reason }),
       },
     });
+    return true;
   });
 
-  return { success: true };
+  return { success: true, changed };
 }
 
 export async function keepPending(paymentId: string) {
   // Just update updatedAt, keep PENDING_VERIFICATION
-  await prisma.payment.update({
-    where: { id: paymentId },
+  const result = await prisma.payment.updateMany({
+    where: { id: paymentId, status: 'PENDING_VERIFICATION' },
     data: { updatedAt: new Date() },
   });
-  return { success: true };
+  if (result.count !== 1) throw new Error('Payment is not pending');
+  return { success: true, changed: true };
 }
 
 export async function getPaymentStatus(paymentId: string) {

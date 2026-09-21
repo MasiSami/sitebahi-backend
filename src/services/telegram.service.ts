@@ -11,6 +11,7 @@
  */
 
 import { Bot } from 'node-telegram-bot-api';
+import crypto from 'crypto';
 
 const botToken = process.env.TELEGRAM_BOT_TOKEN || '';
 const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID || '';
@@ -35,8 +36,6 @@ interface PaymentNotificationData {
  * HMAC-SHA256 sign for callback data to prevent tampering.
  */
 function signCallbackData(action: string, paymentId: string): string {
-  if (!telegramSecret) return `${action}:${paymentId}:unsigned`;
-  const crypto = require('crypto') as typeof import('crypto');
   const sig = crypto
     .createHmac('sha256', telegramSecret)
     .update(`${action}:${paymentId}`)
@@ -48,13 +47,15 @@ function signCallbackData(action: string, paymentId: string): string {
  * Verify HMAC signature on callback data.
  */
 export function verifyCallbackData(data: string): boolean {
-  if (!telegramSecret) return true; // skip verification if no secret set
+  if (!telegramSecret) return false;
   const parts = data.split(':');
   if (parts.length !== 3) return false;
-  const [action, _paymentId, sig] = parts;
-  const expected = signCallbackData(action, _paymentId).split(':').pop()!;
-  const crypto = require('crypto') as typeof import('crypto');
-  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+  const [action, paymentId, sig] = parts;
+  if (!['approve', 'keep_pending', 'reject'].includes(action) || !paymentId || !/^[a-zA-Z0-9_-]+$/.test(paymentId)) return false;
+  const expected = signCallbackData(action, paymentId).split(':').pop()!;
+  const supplied = Buffer.from(sig, 'hex');
+  const expectedBuffer = Buffer.from(expected, 'hex');
+  return supplied.length === expectedBuffer.length && crypto.timingSafeEqual(supplied, expectedBuffer);
 }
 
 /**
@@ -63,7 +64,7 @@ export function verifyCallbackData(data: string): boolean {
 export async function sendPaymentVerificationNotification(
   data: PaymentNotificationData,
 ): Promise<void> {
-  if (!bot || !adminChatId) {
+  if (!bot || !adminChatId || !telegramSecret) {
     console.log('[Telegram] Not configured, logging instead:', data.paymentId);
     return;
   }
@@ -109,5 +110,5 @@ Status: PENDING_VERIFICATION`;
 }
 
 export function isTelegramConfigured(): boolean {
-  return !!(bot && adminChatId);
+  return !!(bot && adminChatId && telegramSecret);
 }

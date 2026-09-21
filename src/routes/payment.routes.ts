@@ -1,5 +1,5 @@
 import express from 'express';
-import { authenticate, optionalAuth } from '../middleware/auth.middleware';
+import { authenticate } from '../middleware/auth.middleware';
 import {
   createOrder,
   submitPaymentConfirmation,
@@ -16,27 +16,25 @@ const router = express.Router();
 router.post('/orders', authenticate, async (req, res) => {
   try {
     const userId = req.user!.userId;
-    const { planId, planName, months, amountPaise } = req.body;
+    const { planId, months, requestId } = req.body;
 
-    if (!planId || !planName || !amountPaise) {
+    if (planId !== 'pro' || !Number.isInteger(months) || !requestId || !/^[A-Za-z0-9_-]{8,80}$/.test(requestId)) {
       return res.status(400).json({ ok: false, error: 'Missing required fields' });
     }
 
-    // Verify price matches configured plan
-    const plan = await prisma.subscription.findFirst({
-      where: { tier: 'PRO' },
-    });
-    // For now, just use provided amount but validate it's positive
-    if (amountPaise <= 0) {
-      return res.status(400).json({ ok: false, error: 'Invalid amount' });
-    }
+    // The price is server-owned. Do not read any amount supplied by a client.
+    const monthlyPaise = 399900;
+    const allowedMonths = new Set([1, 3, 6, 12]);
+    if (!allowedMonths.has(months)) return res.status(400).json({ ok: false, error: 'Invalid plan duration' });
+    const amountPaise = monthlyPaise * months;
 
     const result = await createOrder({
       userId,
       planId,
-      planName,
-      months: months || 1,
+      planName: 'SITEBAHI Pro',
+      months,
       amountPaise,
+      requestId,
       email: req.user?.email,
       name: req.user?.name,
     });
@@ -64,9 +62,10 @@ router.post('/orders/:id/confirm', authenticate, async (req, res) => {
 router.get('/orders/:id/status', authenticate, async (req, res) => {
   try {
     const userId = req.user!.userId;
-    const payment = await prisma.payment.findFirst({
-      where: { userId, referenceId: req.params.id },
-    });
+    const payment = await getPaymentStatus(req.params.id);
+    if (payment && (await prisma.payment.findUnique({ where: { id: payment.id }, select: { userId: true } }))?.userId !== userId) {
+      return res.status(403).json({ ok: false, error: 'Unauthorized' });
+    }
     if (!payment) return res.json({ ok: true, status: 'NOT_FOUND' });
     res.json({ ok: true, status: payment.status });
   } catch (err: any) {

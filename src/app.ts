@@ -24,18 +24,14 @@ import authRoutes from './routes/auth.routes';
 import paymentRoutes from './routes/payment.routes';
 import adminRoutes from './routes/admin.routes';
 import eventsRoutes from './routes/events.routes';
-import resetmailRoutes from './routes/resetmail.routes';
 import payRoutes from './routes/pay.routes';
-import whatsappRoutes from './routes/whatsapp.routes';
 import telegramRoutes from './routes/telegram.routes';
 
 app.use('/api/auth', authRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/events', eventsRoutes);
-app.use('/api/resetmail', resetmailRoutes);
 app.use('/api/pay', payRoutes);
-app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/telegram', telegramRoutes);
 
 // Health check

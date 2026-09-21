@@ -1,14 +1,14 @@
 import express from 'express';
-import { sendOtp, verifyOtp, signup, login, logout, getUserById } from '../services/auth.service';
+import { requestPasswordReset, resetPasswordWithOtp, signup, login, logout, getUserById } from '../services/auth.service';
 import { authenticate } from '../middleware/auth.middleware';
 
 const router = express.Router();
 
-// Send OTP
-router.post('/otp', async (req, res) => {
+// Password recovery: six-digit email OTP only. It does not sign users in.
+router.post('/password-reset/request', async (req, res) => {
   try {
     const { email } = req.body;
-    const result = await sendOtp(email);
+    const result = await requestPasswordReset(email);
     if ('error' in result) return res.status(400).json(result);
     res.json({ ok: true });
   } catch (err: any) {
@@ -16,11 +16,10 @@ router.post('/otp', async (req, res) => {
   }
 });
 
-// Verify OTP
-router.post('/otp/verify', async (req, res) => {
+router.post('/password-reset/confirm', async (req, res) => {
   try {
-    const { email, code } = req.body;
-    const result = await verifyOtp(email, code);
+    const { email, code, newPassword } = req.body;
+    const result = await resetPasswordWithOtp(email, code, newPassword);
     if ('error' in result) return res.status(400).json(result);
     res.json(result);
   } catch (err: any) {
@@ -31,8 +30,8 @@ router.post('/otp/verify', async (req, res) => {
 // Signup with password
 router.post('/signup', async (req, res) => {
   try {
-    const { email, password, name } = req.body;
-    const result = await signup({ email, password, name });
+    const { email, password, name, phone } = req.body;
+    const result = await signup({ email, password, name, phone });
     if ('error' in result) return res.status(400).json(result);
     res.json(result);
   } catch (err: any) {
