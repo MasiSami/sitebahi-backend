@@ -97,7 +97,8 @@ class AppConfig {
   static bool get hasPrivateSecret => activationSecret != 'sitebahi-offline-activation-v1';
 
   // ---- pricing -------------------------------------------------------------
-  /// ₹3,999 per month, stored in paise.
+  /// Sale price per month, stored in paise. This is the authoritative payable
+  /// amount; the backend derives its order amount from this same value.
   static const proMonthlyPaise = 399900;
   static const currency = 'INR';
 

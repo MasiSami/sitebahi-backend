@@ -440,6 +440,9 @@ class _QuoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
+    final salePaise = AppConfig.grossPaiseFor(months);
+    final hasCoupon = quote.discountPaise > 0;
+
     return SbCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
@@ -447,18 +450,17 @@ class _QuoteCard extends StatelessWidget {
         children: [
           MoneyRow(
             label: 'Pro × $months month${months == 1 ? '' : 's'}',
-            paise: quote.grossPaise,
+            paise: salePaise,
             note: '${Fmt.money(AppConfig.proMonthlyPaise)} per month',
           ),
-          if (quote.discountPaise > 0) ...[
-            // Original price with strikethrough and discounted price
+          if (hasCoupon) ...[
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 9),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
-                      Fmt.money(quote.grossPaise),
+                      Fmt.money(salePaise),
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         decoration: TextDecoration.lineThrough,
                         color: Theme.of(context).colorScheme.onSurface,
@@ -505,6 +507,8 @@ class _PayBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
+    final salePaise = quote.isFree ? 0 : AppConfig.grossPaiseFor(quote.months);
+
     return SafeArea(
       minimum: const EdgeInsets.fromLTRB(14, 0, 14, 12),
       child: Column(
@@ -518,7 +522,7 @@ class _PayBar extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(quote.isFree ? 'Free with coupon' : Fmt.money(quote.payablePaise),
+                    Text(quote.isFree ? 'Free with coupon' : Fmt.money(salePaise),
                         style: th.textTheme.titleLarge?.copyWith(color: Tint.onPrimary(context))),
                     Text(
                       '${quote.months} month${quote.months == 1 ? '' : 's'} of Pro'

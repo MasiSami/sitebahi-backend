@@ -844,6 +844,18 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           'and try again. If a code already reached you, it still works.');
       return;
     }
+    // CRITICAL: Only advance to the OTP screen when the server actually
+    // generated, stored, and dispatched the code. A mailFailed result means
+    // no email was sent — staying on the email step prevents the user from
+    // being asked to enter a code that does not exist.
+    if (r.route == ResetRoute.mailFailed) {
+      setState(() {
+        _busy = false;
+        _error = r.message ?? 'The reset email could not be sent. '
+            'Check that the production backend is configured and try again.';
+      });
+      return;
+    }
     setState(() {
       _busy = false;
       _route = r.route;
@@ -999,7 +1011,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           Gap.s,
           TextButton(
             onPressed: _busy ? null : () => _start(again: true),
-            child: Text(_route == ResetRoute.mailFailed ? 'Try again' : 'Send another code'),
+            child: const Text('Resend code'),
           ),
           if (_resent)
             Text(

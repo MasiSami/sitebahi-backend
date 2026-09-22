@@ -482,6 +482,8 @@ class _AmountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
+    final salePaise = quote.payablePaise;
+
     return Card(
       elevation: 2,
       child: Padding(
@@ -508,7 +510,7 @@ class _AmountCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  Fmt.money(quote.payablePaise),
+                  Fmt.money(salePaise),
                   style: th.textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.bold,
                     color: th.colorScheme.primary,

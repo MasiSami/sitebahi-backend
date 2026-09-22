@@ -324,6 +324,13 @@ class AppState extends ChangeNotifier {
   /// So: identity, notify, then the decoration, each guarded on its own. A
   /// failure now costs an empty list on a screen that has a refresh on it, which
   /// is recoverable, instead of a door that will not open.
+  ///
+  /// The notify is issued synchronously after identity is loaded, and the
+  /// post-frame callback below is belt-and-braces: on some devices the first
+  /// notify after a long async chain can arrive before the router's first
+  /// build has registered its listener, and the result is a screen that never
+  /// switches. Scheduling a second notify on the next frame costs nothing when
+  /// the router has already moved and guarantees it when it has not.
   Future<void> afterSignIn() async {
     await _loadIdentity();
     notifyListeners();
@@ -331,6 +338,18 @@ class AppState extends ChangeNotifier {
     // deliberately detached so neither a slow/bad local row nor a refresh error
     // can keep the authenticated UI's loader spinning.
     unawaited(_refreshAfterSignIn());
+    // Belt-and-braces: ensure the router sees the authenticated state even if
+    // the first notify was dropped or arrived before the listener registered.
+    // Guarded for pure-Dart test contexts where there is no widget binding or
+    // the binding is not yet initialized.
+    try {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (user != null) notifyListeners();
+      });
+    } catch (_) {
+      // No widget binding or not initialized (pure-Dart test): the synchronous
+      // notify above is already enough, and there is no frame to schedule for.
+    }
   }
 
   /// The three secondary loads, each allowed to fail without taking the other two
