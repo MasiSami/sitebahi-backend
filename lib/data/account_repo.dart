@@ -1239,14 +1239,22 @@ class AccountRepo {
 
   /// Builds the priced intent. Nothing is charged yet.
   Future<PaymentQuote> quote({required String userId, required int months, String? couponCode}) async {
+    final original = AppConfig.originalPaiseFor(months);
     final gross = AppConfig.grossPaiseFor(months);
     if (couponCode == null || couponCode.trim().isEmpty) {
-      return PaymentQuote(months: months, grossPaise: gross, discountPaise: 0, payablePaise: gross);
+      return PaymentQuote(
+        months: months,
+        originalPaise: original,
+        grossPaise: gross,
+        discountPaise: 0,
+        payablePaise: gross,
+      );
     }
     final check = await checkCoupon(couponCode, userId);
     if (!check.ok) {
       return PaymentQuote(
         months: months,
+        originalPaise: original,
         grossPaise: gross,
         discountPaise: 0,
         payablePaise: gross,
@@ -1256,6 +1264,7 @@ class AccountRepo {
     final d = _discountPaise(gross, check.coupon!.percent);
     return PaymentQuote(
       months: months,
+      originalPaise: original,
       grossPaise: gross,
       discountPaise: d,
       payablePaise: gross - d,
@@ -1556,6 +1565,12 @@ class CouponCheck {
 
 class PaymentQuote {
   final int months;
+
+  /// The struck-through list price for this duration, in paise.
+  final int originalPaise;
+
+  /// The plan's sale price before any coupon. This is the amount the backend
+  /// is authoritative for.
   final int grossPaise;
   final int discountPaise;
   final int payablePaise;
@@ -1564,12 +1579,19 @@ class PaymentQuote {
 
   const PaymentQuote({
     required this.months,
+    required this.originalPaise,
     required this.grossPaise,
     required this.discountPaise,
     required this.payablePaise,
     this.coupon,
     this.couponError,
   });
+
+  /// Whole-percent saving from the list price to the sale price. Computed from
+  /// the two figures rather than stored, so it can never go stale.
+  int get planDiscountPercent => originalPaise <= 0
+      ? 0
+      : ((originalPaise - grossPaise) / originalPaise * 100).round();
 
   bool get isFree => payablePaise <= 0;
 }

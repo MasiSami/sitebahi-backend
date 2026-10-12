@@ -97,9 +97,29 @@ class AppConfig {
   static bool get hasPrivateSecret => activationSecret != 'sitebahi-offline-activation-v1';
 
   // ---- pricing -------------------------------------------------------------
-  /// Sale price per month, stored in paise. This is the authoritative payable
-  /// amount; the backend derives its order amount from this same value.
-  static const proMonthlyPaise = 399900;
+  //
+  // THE ONE PRICE LIST. Every screen that shows a Pro price and the amount the
+  // backend charges are derived from this table, so the app and the server can
+  // never disagree about what a plan costs.
+  //
+  // Each entry is `(months, originalPaise, salePaise)`. The original is the
+  // struck-through list price; the sale is what is actually charged. The
+  // percentage shown is computed from those two numbers rather than stored, so
+  // editing either price cannot leave a stale "20% OFF" behind.
+  //
+  // Sale prices are the authoritative payable amounts. The backend derives its
+  // order amount from the same figures (see SITEBAHI-SERVER plan pricing).
+  static const proPlans = <(int months, int originalPaise, int salePaise)>[
+    (1, 499900, 399900),    // ₹4,999 → ₹3,999
+    (3, 1499700, 1199700),  // ₹14,997 → ₹11,997
+    (6, 2999400, 2399400),  // ₹29,994 → ₹23,994
+    (12, 5998800, 4679100), // ₹59,988 → ₹46,791
+  ];
+
+  /// Sale price of one month, kept for the handful of places that quote a
+  /// per-month figure rather than a plan total.
+  static int get proMonthlyPaise => salePaiseFor(1);
+
   static const currency = 'INR';
 
   /// Free tier: how many live sites, and which calculators.
@@ -109,10 +129,33 @@ class AppConfig {
   /// One-time Pro trial a user may self-start from the paywall.
   static const trialDays = 3;
 
-  static const monthOptions = [1, 3, 6, 12];
+  static List<int> get monthOptions => [for (final p in proPlans) p.$1];
 
-  /// Multi-month discount (kept simple and honest: no fake MRP).
-  static int grossPaiseFor(int months) => proMonthlyPaise * months;
+  static (int, int, int) _planFor(int months) {
+    for (final p in proPlans) {
+      if (p.$1 == months) return p;
+    }
+    // An unknown duration falls back to the first plan rather than throwing on
+    // a screen. Callers only ever pass a value from [monthOptions].
+    return proPlans.first;
+  }
+
+  /// The struck-through original (list) price for a duration, in paise.
+  static int originalPaiseFor(int months) => _planFor(months).$2;
+
+  /// The authoritative payable amount for a duration, before any coupon.
+  static int salePaiseFor(int months) => _planFor(months).$3;
+
+  /// Whole-percent discount, computed from the two configured prices.
+  static int discountPercentFor(int months) {
+    final (_, original, sale) = _planFor(months);
+    if (original <= 0) return 0;
+    return ((original - sale) / original * 100).round();
+  }
+
+  /// Sale price for a duration. The name is kept because every existing caller
+  /// (quotes, payment rows, the plans screen) already reads it this way.
+  static int grossPaiseFor(int months) => salePaiseFor(months);
 
   // ---- payment destination (build-time only, never a user setting) ---------
   //

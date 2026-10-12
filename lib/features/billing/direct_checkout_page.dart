@@ -482,7 +482,9 @@ class _AmountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
-    final salePaise = quote.payablePaise;
+    final originalPaise = quote.originalPaise;
+    final salePaise = quote.grossPaise;
+    final discountPct = quote.planDiscountPercent;
 
     return Card(
       elevation: 2,
@@ -509,12 +511,25 @@ class _AmountCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Text(
-                  Fmt.money(salePaise),
-                  style: th.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: th.colorScheme.primary,
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      Fmt.money(originalPaise),
+                      style: th.textTheme.bodyMedium?.copyWith(
+                        decoration: TextDecoration.lineThrough,
+                        color: th.colorScheme.onSurface,
+                      ),
+                    ),
+                    Gap.xs,
+                    Text(
+                      '${Fmt.money(salePaise)} ($discountPct% off)',
+                      style: th.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: th.colorScheme.primary,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

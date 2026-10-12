@@ -440,7 +440,6 @@ class _QuoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
-    final salePaise = AppConfig.grossPaiseFor(months);
     final hasCoupon = quote.discountPaise > 0;
 
     return SbCard(
@@ -450,31 +449,37 @@ class _QuoteCard extends StatelessWidget {
         children: [
           MoneyRow(
             label: 'Pro × $months month${months == 1 ? '' : 's'}',
-            paise: salePaise,
+            paise: quote.grossPaise,
             note: '${Fmt.money(AppConfig.proMonthlyPaise)} per month',
           ),
-          if (hasCoupon) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 9),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      Fmt.money(salePaise),
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        decoration: TextDecoration.lineThrough,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
+          // Original price with strikethrough, sale price, and % OFF
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    Fmt.money(quote.originalPaise),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      decoration: TextDecoration.lineThrough,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
-                  Gap.s,
-                  Text(
-                    '${Fmt.money(quote.payablePaise)} (${quote.coupon!.percent}% off)',
-                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
+                ),
+                Gap.s,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${Fmt.money(quote.grossPaise)} (${quote.planDiscountPercent}% off)',
+                      style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ],
             ),
+          ),
+          if (hasCoupon) ...[
             MoneyRow(
               label: 'Coupon ${quote.coupon!.code} (−${quote.coupon!.percent}%)',
               paise: -quote.discountPaise,
@@ -507,7 +512,10 @@ class _PayBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final th = Theme.of(context);
-    final salePaise = quote.isFree ? 0 : AppConfig.grossPaiseFor(quote.months);
+    final hasCoupon = quote.discountPaise > 0;
+    final originalPaise = quote.originalPaise;
+    final salePaise = quote.grossPaise;
+    final discountPct = hasCoupon ? quote.planDiscountPercent : AppConfig.discountPercentFor(quote.months);
 
     return SafeArea(
       minimum: const EdgeInsets.fromLTRB(14, 0, 14, 12),
@@ -522,8 +530,27 @@ class _PayBar extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(quote.isFree ? 'Free with coupon' : Fmt.money(salePaise),
+                    if (!quote.isFree) ...[
+                      Text(
+                        Fmt.money(originalPaise),
+                        style: th.textTheme.bodyMedium?.copyWith(
+                          decoration: TextDecoration.lineThrough,
+                          color: th.colorScheme.onSurface,
+                        ),
+                      ),
+                      Gap.xs,
+                      Text(
+                        '${Fmt.money(salePaise)} ($discountPct% off)',
+                        style: th.textTheme.titleLarge?.copyWith(
+                          color: Tint.onPrimary(context),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ] else ...[
+                      Text(
+                        'Free with coupon',
                         style: th.textTheme.titleLarge?.copyWith(color: Tint.onPrimary(context))),
+                    ],
                     Text(
                       '${quote.months} month${quote.months == 1 ? '' : 's'} of Pro'
                       '${quote.discountPaise > 0 ? ' • saved ${Fmt.money(quote.discountPaise)}' : ''}',
