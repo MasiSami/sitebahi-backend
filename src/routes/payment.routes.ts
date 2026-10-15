@@ -12,6 +12,21 @@ import { prisma } from '../lib/db';
 
 const router = express.Router();
 
+// Server-authoritative plan pricing. These values must match the Flutter app's
+// AppConfig.proPlans exactly so the client and server can never disagree.
+const PRO_PLANS: Record<number, { originalPaise: number; salePaise: number }> = {
+  1: { originalPaise: 499900, salePaise: 399900 },
+  3: { originalPaise: 1499700, salePaise: 1199700 },
+  6: { originalPaise: 2999400, salePaise: 2399400 },
+  12: { originalPaise: 5998800, salePaise: 4679100 },
+};
+
+function getPlanSalePaise(months: number): number | null {
+  const plan = PRO_PLANS[months];
+  if (!plan) return null;
+  return plan.salePaise;
+}
+
 // Create order (before payment)
 router.post('/orders', authenticate, async (req, res) => {
   try {
@@ -23,10 +38,8 @@ router.post('/orders', authenticate, async (req, res) => {
     }
 
     // The price is server-owned. Do not read any amount supplied by a client.
-    const monthlyPaise = 399900;
-    const allowedMonths = new Set([1, 3, 6, 12]);
-    if (!allowedMonths.has(months)) return res.status(400).json({ ok: false, error: 'Invalid plan duration' });
-    const amountPaise = monthlyPaise * months;
+    const amountPaise = getPlanSalePaise(months);
+    if (!amountPaise) return res.status(400).json({ ok: false, error: 'Invalid plan duration' });
 
     const result = await createOrder({
       userId,
