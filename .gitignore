@@ -25,7 +25,10 @@ build/
 Thumbs.db
 
 # Prisma
-prisma/migrations/
+# Migrations are COMMITTED deliberately: the Render build runs
+# `prisma migrate deploy`, which creates the database schema. This directory
+# used to be ignored, so the deployed database had no tables (signup failed
+# with "table public.users does not exist"). Do not re-add an ignore rule here.
 
 # Logs
 *.log
