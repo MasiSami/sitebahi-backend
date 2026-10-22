@@ -101,6 +101,9 @@ export async function resetPasswordWithOtp(email: string, code: string, newPassw
 
 export async function signup(data: { email: string; password: string; name: string; phone?: string }): Promise<SignupResult> {
   const { email, password, name, phone } = data;
+  if (!email || typeof email !== 'string') {
+    return { error: 'Invalid credentials' };
+  }
   const normalizedEmail = email.toLowerCase().trim();
 
   if (!normalizedEmail || password.length < 8) {

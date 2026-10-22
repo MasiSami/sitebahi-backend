@@ -30,24 +30,46 @@ router.post('/password-reset/confirm', async (req, res) => {
 // Signup with password
 router.post('/signup', async (req, res) => {
   try {
-    const { email, password, name, phone } = req.body;
-    const result = await signup({ email, password, name, phone });
+    const body = req.body as any;
+    if (!body || typeof body !== 'object') {
+      return res.status(400).json({ error: 'Invalid request body' });
+    }
+    const { email, password, name, phone } = body;
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid email' });
+    }
+    if (!password || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid password' });
+    }
+    if (!name || typeof name !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid name' });
+    }
+    const result = await signup({ email, password, name, phone: phone as string | undefined });
     if ('error' in result) return res.status(400).json(result);
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ ok: false, error: err.message });
+    console.error('[signup] unexpected error:', err.message);
+    res.status(500).json({ ok: false, error: 'Internal server error' });
   }
 });
 
 // Login with password
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const body = req.body as any;
+    if (!body || typeof body !== 'object') {
+      return res.status(400).json({ error: 'Invalid request body' });
+    }
+    const { email, password } = body;
+    if (!email || typeof email !== 'string' || !password || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid credentials' });
+    }
     const result = await login({ email, password });
     if ('error' in result) return res.status(400).json(result);
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ ok: false, error: err.message });
+    console.error('[login] unexpected error:', err.message);
+    res.status(500).json({ ok: false, error: 'Internal server error' });
   }
 });
 
